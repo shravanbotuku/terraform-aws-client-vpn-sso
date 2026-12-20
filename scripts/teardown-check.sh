@@ -27,6 +27,7 @@ check() {
   fi
 }
 
+# shellcheck disable=SC2016 # the backticks are JMESPath, not shell
 count="$(aws ec2 describe-client-vpn-endpoints --region "$region" \
   --filters "Name=tag:Name,Values=${name}-*" \
   --query 'length(ClientVpnEndpoints[?Status.Code!=`deleted`])' --output text | tr -d '\r')"
@@ -44,6 +45,7 @@ check "VPN log groups" "$count"
 
 cluster_sg="$(aws eks describe-cluster --region "$region" --name "$cluster" \
   --query 'cluster.resourcesVpcConfig.clusterSecurityGroupId' --output text | tr -d '\r')"
+# shellcheck disable=SC2016 # the backticks are JMESPath, not shell
 count="$(aws ec2 describe-security-group-rules --region "$region" \
   --filters "Name=group-id,Values=${cluster_sg}" \
   --query 'length(SecurityGroupRules[?Description && contains(Description, `Client VPN`)])' \

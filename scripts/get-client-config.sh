@@ -16,6 +16,7 @@ audience="${2:?usage: $0 <name> <audience>}"
 region="${AWS_REGION:-us-east-1}"
 file="${name}-${audience}.ovpn"
 
+# shellcheck disable=SC2016 # the backticks are JMESPath, not shell
 endpoint_id="$(aws ec2 describe-client-vpn-endpoints --region "$region" \
   --filters "Name=tag:Name,Values=${name}-${audience}" \
   --query 'ClientVpnEndpoints[?Status.Code!=`deleted`]|[0].ClientVpnEndpointId' --output text | tr -d '\r')"
