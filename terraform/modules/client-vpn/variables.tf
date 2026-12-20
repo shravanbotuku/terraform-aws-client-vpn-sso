@@ -30,9 +30,9 @@ variable "log_group_prefix" {
 }
 
 variable "log_retention_days" {
-  description = "Days to keep connection logs."
+  description = "Days to keep connection logs. The default is one year, which many audit rules ask for; a lab can set less to save cost."
   type        = number
-  default     = 90
+  default     = 365
 }
 
 variable "log_kms_key_arn" {
