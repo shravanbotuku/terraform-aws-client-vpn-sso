@@ -51,6 +51,8 @@ jobs:
         working-directory: terraform/${{ inputs.root }}
     steps:
       - name: Check the confirmation
+        # Runs before checkout, so the root's folder does not exist yet.
+        working-directory: ${{ github.workspace }}
         run: |
           if [ "${CONFIRM}" != "${ENVIRONMENT}" ]; then
             echo "Confirmation does not match the environment name (${ENVIRONMENT}). Nothing was destroyed." >&2
