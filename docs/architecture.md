@@ -46,7 +46,7 @@ terraform/
     lambda/             handler source (Python)
     tests/              terraform test with mocked providers (no AWS account needed)
   bootstrap/            state bucket, CI roles (applied once, by hand)
-  identity/             ACM server certificate, IAM SAML providers (kept between days, about $0)
+  identity/             SAML providers, check of the imported server certificate (kept between days, about $0)
   vpn/                  calls the module for the lab (created and destroyed each day)
     params/{dev,...}/terraform.tfvars   one file per environment, as in the platform repo
 examples/               for people who use the module
@@ -102,13 +102,21 @@ cannot find the API.
 
 ### Certificates and SAML
 
-- The server certificate is an input (`server_certificate_arn`). It can be an ACM public certificate or an
-  imported one. SAML endpoints need no client certificates.
+- The server certificate is an input (`server_certificate_arn`). SAML endpoints need no client certificates.
+- The lab issues it with `scripts/issue-server-cert.sh`, from a private CA made for this one certificate:
+  - The VPN client trusts only the CA in its `.ovpn` file. With a CA that signs nothing else, no other certificate
+    can impersonate the endpoint. A public CA would make every certificate it issues a valid server.
+  - Both private keys exist only in a temporary folder while the script runs. ACM keeps the server key; the CA key
+    is deleted right after signing, so there is no CA key to protect or lose.
+  - Renewal runs the script again. It re-imports into the same ACM certificate (same ARN); clients get the new CA
+    with their next `.ovpn` download. `scripts/check-expiry.sh` warns 30 days ahead.
+  - No private key ever reaches the Terraform state, and no domain or DNS change is needed, so anyone can use it.
 - Each audience needs its own SAML app in the IdP:
   - client sign-in app: ACS URL `http://127.0.0.1:35001`, audience `urn:amazon:webservices:clientvpn`
   - optional self-service portal app: ACS URL `https://self-service.clientvpn.amazonaws.com/api/auth/sso/saml`
 - An IAM SAML provider is created from each app's metadata. The metadata is read from SSM Parameter Store and is
-  never kept in Git.
+  never kept in Git. When the IdP rotates its signing certificate, the metadata is uploaded again
+  (`docs/runbooks/idp-metadata-rotation.md`); `scripts/check-expiry.sh` warns 30 days ahead.
 - IAM Identity Center can create custom SAML 2.0 apps in the console only (the `CreateApplication` API supports
   only OAuth apps). The guide `docs/idp/identity-center.md` lists the exact console steps. Guides for other IdPs
   are welcome as contributions.
@@ -148,7 +156,7 @@ with `AWSClientVPN-`.
 | Audience `developers` | `10.100.4.0/22`, split tunnel, no route or rule to the EKS API | created for about one hour, for the negative test |
 | DNS | `10.0.0.2` | resolves the private EKS endpoint name |
 | IdP | IAM Identity Center in the lab account; one client app and one portal app for `platform`, one client app for `developers` | |
-| Server certificate | ACM public certificate for a subdomain of the author's domain, DNS-validated by a CNAME at the DNS host | no private key to store; free; kept between days |
+| Server certificate | imported by `scripts/issue-server-cert.sh` (one-time private CA, RSA 2048, 397 days), tag `Name=client-vpn-dev-server` | trusted by the client only through its own CA; free; kept between days |
 | EKS access | one ingress rule on the cluster security group: TCP 443 from the `platform` VPN security group | created and destroyed with the VPN; `eks-platform-infra` is not changed |
 
 The client CIDRs avoid the platform VPCs: 10.0.0.0/16 (dev), 10.1.0.0/16 (qa) and 10.2.0.0/16 (prod).
@@ -162,7 +170,7 @@ The client CIDRs avoid the platform VPCs: 10.0.0.0/16 (dev), 10.1.0.0/16 (qa) an
 5. `terraform/vpn` is destroyed through the destroy workflow, before the platform.
 6. `scripts/teardown-check.sh` confirms that no endpoint, network interface or rule is left.
 
-`terraform/identity` (the certificate and SAML providers) stays between days, at about $0.
+The server certificate and `terraform/identity` (the SAML providers) stay between days, at about $0.
 
 ### State and CI
 
@@ -179,7 +187,7 @@ The client CIDRs avoid the platform VPCs: 10.0.0.0/16 (dev), 10.1.0.0/16 (qa) an
 | Client VPN endpoint association | $0.10 per subnet per hour | one association for `platform` |
 | Client VPN connection | $0.05 per connection per hour | one user |
 | Public IPv4 address | about $0.005 per connection per hour | |
-| CloudWatch Logs, Lambda, SSM standard parameters, ACM public certificate, IAM SAML providers | about $0 at lab volume | |
+| CloudWatch Logs, Lambda, SSM standard parameters, imported ACM certificate, IAM SAML providers | about $0 at lab volume | |
 
 A working session of four hours costs about $0.62. The one-hour `developers` test adds about $0.155. Real
 figures from the bill are added after each run.
@@ -204,7 +212,7 @@ figures from the bill are added after each run.
 6. Authorization rules derived from routes plus the VPC CIDR; the VPC route is never declared.
 7. Targets allow the VPN security group as a source, not the client CIDR.
 8. SAML metadata in SSM Parameter Store, not in Git.
-9. ACM public server certificate with DNS validation, over an imported self-signed certificate.
+9. Server certificate from a one-time private CA, imported into ACM, over an ACM public certificate (a public CA lets any of its certificates impersonate the server) and over AWS Private CA (cost).
 10. A persistent identity stack and a daily endpoint stack.
 11. Client connect handler for client policy; named as not a device-health check.
 12. Own module written as plain resources, used by Git source (not published to the Terraform Registry, which needs the module at the repo root); no community modules.
@@ -215,6 +223,7 @@ figures from the bill are added after each run.
 - Network-level access, not per-app access. AWS Verified Access is the per-app option and is not built here.
 - No device-health check; the connect handler sees only what the client reports.
 - Creating the IdP apps is a manual console step in IAM Identity Center.
+- The server certificate and the IdP metadata are renewed by hand (a script and a runbook); `scripts/check-expiry.sh` gives 30 days of warning.
 - The lab uses one Availability Zone; production would associate one subnet per AZ.
 - Single account; production would run the VPN in a shared network account and reach other accounts.
 - Changing an audience's client CIDR replaces its endpoint.
