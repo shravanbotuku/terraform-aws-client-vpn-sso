@@ -1,16 +1,19 @@
-# The parts of the VPN that stay between days: the SAML providers, and a check that the server
-# certificate exists. Both cost about $0, and recreating them each day would mean repeating manual
-# steps (creating identity provider apps and uploading their metadata).
-#
-# The server certificate itself is not created here. scripts/issue-server-cert.sh makes it from a
-# one-time private CA and imports it into ACM, so no private key ever reaches the Terraform state.
+# Parts of the VPN that stay between lab days. They cost nothing.
 
 locals {
   name = "${var.project}-${var.environment}"
+
+  # One SAML app per audience for the VPN client, plus one for the
+  # self-service portal where it is used.
+  saml_apps = merge(
+    { for audience in var.saml_audiences : "${audience}-client" => { audience = audience, app = "client" } },
+    { for audience in var.saml_portal_audiences : "${audience}-portal" => { audience = audience, app = "portal" } },
+  )
 }
 
-# --- Server certificate (looked up, not created) --------------------------------------------------
-# Fails the plan with a clear message if the certificate has not been imported yet.
+# The server certificate is imported by scripts/issue-server-cert.sh, not by
+# Terraform, so its private key never ends up in the state. This lookup makes
+# the plan fail early if it has not been imported yet.
 data "aws_acm_certificate" "server" {
   domain   = "${local.name}-server"
   types    = ["IMPORTED"]
@@ -18,22 +21,12 @@ data "aws_acm_certificate" "server" {
   tags     = { Name = "${local.name}-server" }
 }
 
-# --- SAML providers -------------------------------------------------------------------------------
-# One IAM SAML provider per identity provider app, built from that app's metadata.
-# The metadata is read from SSM Parameter Store, so it is never kept in Git:
-#   /<project>/saml/<audience>/client   app used by the VPN client to sign in
-#   /<project>/saml/<audience>/portal   app used by the self-service portal (optional)
-locals {
-  saml_apps = merge(
-    { for a in var.saml_audiences : "${a}-client" => { audience = a, kind = "client" } },
-    { for a in var.saml_portal_audiences : "${a}-portal" => { audience = a, kind = "portal" } },
-  )
-}
-
+# The metadata of each SAML app is stored in SSM, not in Git.
+# See docs/idp/identity-center.md.
 data "aws_ssm_parameter" "saml_metadata" {
   for_each = local.saml_apps
 
-  name = "/${var.project}/saml/${each.value.audience}/${each.value.kind}"
+  name = "/${var.project}/saml/${each.value.audience}/${each.value.app}"
 }
 
 resource "aws_iam_saml_provider" "this" {

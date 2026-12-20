@@ -1,90 +1,73 @@
 #!/usr/bin/env bash
-# Issues the Client VPN server certificate and imports it into ACM.
 #
-#   AWS_PROFILE=<profile> scripts/issue-server-cert.sh <name>        e.g. client-vpn-dev
-#   AWS_PROFILE=<profile> scripts/issue-server-cert.sh <name> --dry-run   makes the files, imports nothing
+# Creates the VPN server certificate and imports it into ACM.
 #
-# Why a private CA made fresh each time:
-# - The VPN client trusts only the CA in its .ovpn file. A CA that signs nothing but this one server
-#   certificate means no other certificate in the world can impersonate the endpoint.
-# - Both private keys exist only in a temporary folder while this script runs. ACM keeps the server key;
-#   the CA key is deleted right after signing, so it cannot be stolen later.
-# - Renewing means running this script again: a new CA and server certificate are imported into the same
-#   ACM certificate (same ARN), and clients pick up the new CA with the next .ovpn download, which the
-#   lab does every day anyway.
+# Usage:
+#   scripts/issue-server-cert.sh client-vpn-dev            # create and import
+#   scripts/issue-server-cert.sh client-vpn-dev --dry-run  # create only
 #
-# Environment: AWS_PROFILE (required unless --dry-run), AWS_REGION (default us-east-1),
-# CERT_DAYS (default 397: about 13 months, so renewal is a yearly task).
+# A new CA is made each time and signs only this one certificate. The CA key
+# is deleted straight after, so nothing else can ever be signed by it.
+# Run it again to renew. See docs/runbooks/server-certificate.md.
+
 set -euo pipefail
+export MSYS_NO_PATHCONV=1 # stop Git Bash rewriting "/CN=..." as a path
 
-# Git Bash would turn "/CN=..." into a Windows path; this keeps arguments as written.
-export MSYS_NO_PATHCONV=1
-
-name="${1:?usage: $0 <name, e.g. client-vpn-dev> [--dry-run]}"
-dry_run="${2:-}"
+name="${1:?usage: $0 <name> [--dry-run]}"
+mode="${2:-}"
 region="${AWS_REGION:-us-east-1}"
 days="${CERT_DAYS:-397}"
-server_cn="${name}-server"
-tag_name="${name}-server"
+cn="${name}-server"
 
-work="$(mktemp -d)"
-chmod 700 "${work}"
-# Keys are removed however the script ends.
-trap 'rm -rf "${work}"' EXIT
-cd "${work}"
+# Work in a private temp folder that is removed on exit, keys included.
+workdir="$(mktemp -d)"
+chmod 700 "$workdir"
+trap 'rm -rf "$workdir"' EXIT
+cd "$workdir"
 
-# 1. One-time CA. RSA 2048 matches the key types Client VPN accepts.
-openssl req -x509 -new -newkey rsa:2048 -nodes -sha256 \
-  -keyout ca.key -out ca.crt -days "$((days + 1))" \
-  -subj "/CN=${name}-ca" \
+# CA
+openssl req -x509 -new -newkey rsa:2048 -nodes -sha256 -days "$((days + 1))" \
+  -keyout ca.key -out ca.crt -subj "/CN=${name}-ca" \
   -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
   -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
 
-# 2. Server key and certificate, signed by that CA. serverAuth only: it cannot be used as a client certificate.
+# Server certificate
 openssl req -new -newkey rsa:2048 -nodes -sha256 \
-  -keyout server.key -out server.csr -subj "/CN=${server_cn}" 2>/dev/null
+  -keyout server.key -out server.csr -subj "/CN=${cn}" 2>/dev/null
 
-cat > server.ext <<EOF
+cat >server.ext <<EXT
 basicConstraints=CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
-subjectAltName=DNS:${server_cn}
-EOF
+subjectAltName=DNS:${cn}
+EXT
 
-openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key \
-  -set_serial "0x$(openssl rand -hex 16)" -days "${days}" -sha256 \
-  -extfile server.ext -out server.crt 2>/dev/null
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -sha256 -days "$days" \
+  -set_serial "0x$(openssl rand -hex 16)" -extfile server.ext -out server.crt 2>/dev/null
 
-# 3. The CA key has done its only job. Delete it before anything else can go wrong.
-rm -f ca.key ca.srl
-
+rm -f ca.key
 openssl verify -CAfile ca.crt server.crt >/dev/null
-not_after="$(openssl x509 -in server.crt -noout -enddate | cut -d= -f2)"
-echo "Issued ${server_cn}, valid until ${not_after}"
+echo "Created ${cn}, valid until $(openssl x509 -in server.crt -noout -enddate | cut -d= -f2)"
 
-if [ "${dry_run}" = "--dry-run" ]; then
-  echo "Dry run: nothing imported."
+if [ "$mode" = "--dry-run" ]; then
+  echo "Dry run, nothing imported."
   exit 0
 fi
 
-# 4. Import into ACM. If the certificate already exists (found by its Name tag), re-import into it,
-#    so its ARN and everything that refers to it stay the same.
-existing="$(aws resourcegroupstaggingapi get-resources --region "${region}" \
-  --resource-type-filters acm:certificate \
-  --tag-filters "Key=Name,Values=${tag_name}" \
+# Re-import into the existing certificate if there is one, so the ARN stays the same.
+arn="$(aws resourcegroupstaggingapi get-resources --region "$region" \
+  --resource-type-filters acm:certificate --tag-filters "Key=Name,Values=${cn}" \
   --query 'ResourceTagMappingList[0].ResourceARN' --output text | tr -d '\r')"
 
-if [ -n "${existing}" ] && [ "${existing}" != "None" ]; then
-  aws acm import-certificate --region "${region}" --certificate-arn "${existing}" \
+if [ "$arn" != "None" ] && [ -n "$arn" ]; then
+  aws acm import-certificate --region "$region" --certificate-arn "$arn" \
     --certificate fileb://server.crt --private-key fileb://server.key \
     --certificate-chain fileb://ca.crt >/dev/null
-  echo "Re-imported into the existing ACM certificate (tag Name=${tag_name})."
+  echo "Renewed the certificate in ACM."
 else
-  aws acm import-certificate --region "${region}" \
+  aws acm import-certificate --region "$region" \
     --certificate fileb://server.crt --private-key fileb://server.key \
     --certificate-chain fileb://ca.crt \
-    --tags "Key=Name,Value=${tag_name}" "Key=Project,Value=${name}" \
-    "Key=ManagedBy,Value=scripts/issue-server-cert.sh" >/dev/null
-  echo "Imported a new ACM certificate (tag Name=${tag_name})."
+    --tags "Key=Name,Value=${cn}" "Key=Project,Value=${name}" >/dev/null
+  echo "Imported the certificate into ACM."
 fi
-# The ARN is not printed: it contains the account ID. Terraform finds the certificate by its tag.

@@ -1,4 +1,4 @@
-# No defaults: every value comes from params/<env>/terraform.tfvars.
+# Values come from params/<env>/terraform.tfvars.
 
 variable "region" {
   description = "AWS region."
@@ -6,12 +6,12 @@ variable "region" {
 }
 
 variable "project" {
-  description = "Project name, used as the first part of every resource name and as the SSM path, e.g. \"client-vpn\"."
+  description = "Project name, used in resource names and SSM paths."
   type        = string
 }
 
 variable "environment" {
-  description = "Environment: dev, qa or prod."
+  description = "dev, qa or prod."
   type        = string
 
   validation {
@@ -21,17 +21,16 @@ variable "environment" {
 }
 
 variable "github_repository_name" {
-  description = "Plain owner/name of the repository, used only for the Repository tag."
+  description = "owner/name of this repository, used for tagging."
   type        = string
 }
 
-
 variable "saml_audiences" {
-  description = "Audiences that already have a SAML app in the identity provider. For each one, the metadata of its VPN client app must be in SSM at /<project>/saml/<audience>/client (see docs/idp/identity-center.md). Empty on the first apply, before any app exists."
+  description = "Audiences whose VPN client SAML metadata is in SSM at /<project>/saml/<audience>/client."
   type        = set(string)
 }
 
 variable "saml_portal_audiences" {
-  description = "Audiences that also have a self-service portal app. Its metadata must be in SSM at /<project>/saml/<audience>/portal. The portal lets users download their own client configuration."
+  description = "Audiences whose portal SAML metadata is in SSM at /<project>/saml/<audience>/portal."
   type        = set(string)
 }

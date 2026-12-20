@@ -5,69 +5,46 @@ data "aws_vpc" "this" {
 locals {
   vpc_cidr = data.aws_vpc.this.cidr_block
 
-  # Networks each audience may reach besides its own VPC, plus the whole internet for a full tunnel.
-  extra_destinations = {
-    for k, a in var.audiences : k => toset(concat(
-      [for d in a.destinations : d if d != local.vpc_cidr],
-      a.split_tunnel ? [] : ["0.0.0.0/0"],
+  # The networks each audience can reach. The VPC is always one of them.
+  networks = {
+    for name, audience in var.audiences : name => distinct(concat(
+      [local.vpc_cidr],
+      audience.destinations,
+      audience.split_tunnel ? [] : ["0.0.0.0/0"],
     ))
   }
 
-  # AWS adds the route to the VPC's own CIDR itself when a subnet is associated, and rejects a second
-  # one (InvalidClientVpnDuplicateRoute). So routes list only the extras.
-  # Authorization rules are separate from routes and DO need the VPC CIDR. Building them from the
-  # route set plus the VPC CIDR means the two can never drift apart.
-  route_pairs = {
-    for p in flatten([
-      for k, dests in local.extra_destinations : [
-        for pair in setproduct(var.subnet_ids, dests) : {
-          key      = "${k}/${pair[0]}/${replace(pair[1], "/", "-")}"
-          audience = k
-          subnet   = pair[0]
-          cidr     = pair[1]
-        }
-      ]
-    ]) : p.key => p
-  }
+  # One subnet association per audience and subnet.
+  associations = merge([
+    for name in keys(var.audiences) : {
+      for subnet in var.subnet_ids : "${name}:${subnet}" => { audience = name, subnet = subnet }
+    }
+  ]...)
 
-  authorization_pairs = {
-    for p in flatten([
-      for k, dests in local.extra_destinations : [
-        for d in setunion(dests, toset([local.vpc_cidr])) : {
-          key      = "${k}/${replace(d, "/", "-")}"
-          audience = k
-          cidr     = d
-        }
-      ]
-    ]) : p.key => p
-  }
+  # One authorization rule per audience and network.
+  authorizations = merge([
+    for name, networks in local.networks : {
+      for cidr in networks : "${name}:${cidr}" => { audience = name, cidr = cidr }
+    }
+  ]...)
 
-  association_pairs = {
-    for p in flatten([
-      for k in keys(var.audiences) : [
-        for s in var.subnet_ids : { key = "${k}/${s}", audience = k, subnet = s }
-      ]
-    ]) : p.key => p
-  }
+  # One route per network and subnet. The VPC is skipped: AWS adds that route
+  # itself when the subnet is associated, and adding it again fails.
+  routes = merge([
+    for key, rule in local.authorizations : {
+      for subnet in var.subnet_ids : "${key}:${subnet}" => merge(rule, { subnet = subnet })
+    } if rule.cidr != local.vpc_cidr
+  ]...)
 
-  # Egress of each endpoint's security group: every reachable network, on every allowed port.
-  egress_pairs = {
-    for p in flatten([
-      for k, a in var.audiences : [
-        for pair in setproduct(setunion(local.extra_destinations[k], toset([local.vpc_cidr])), a.egress) : {
-          key       = "${k}/${replace(pair[0], "/", "-")}/${pair[1].protocol}-${pair[1].from_port}-${pair[1].to_port}"
-          audience  = k
-          cidr      = pair[0]
-          protocol  = pair[1].protocol
-          from_port = pair[1].from_port
-          to_port   = pair[1].to_port
-        }
-      ]
-    ]) : p.key => p
-  }
+  # One egress rule per network and port.
+  egress_rules = merge([
+    for key, rule in local.authorizations : {
+      for port in var.audiences[rule.audience].egress :
+      "${key}:${port.protocol}/${port.from_port}-${port.to_port}" => merge(rule, port)
+    }
+  ]...)
 }
 
-# --- Logs: one group per audience, so "who connected" is one query -----------------------------------
 resource "aws_cloudwatch_log_group" "this" {
   for_each = var.audiences
 
@@ -76,21 +53,20 @@ resource "aws_cloudwatch_log_group" "this" {
   kms_key_id        = var.log_kms_key_arn
 }
 
-# --- Security group: the identity of the audience inside the VPC -------------------------------------
-# Client VPN gives each client the address of the endpoint's network interface in the subnet, so targets
-# (for example the EKS cluster security group) allow THIS group, not an address range.
+# Traffic from VPN clients reaches the VPC from the endpoint's network
+# interface, so targets should allow this security group, not the client CIDR.
 resource "aws_security_group" "this" {
   for_each = var.audiences
 
   name        = "${var.name}-${each.key}-vpn"
-  description = "Client VPN endpoint of the ${each.key} audience"
+  description = "Client VPN endpoint for ${each.key}"
   vpc_id      = var.vpc_id
 
   tags = { Name = "${var.name}-${each.key}-vpn" }
 }
 
 resource "aws_vpc_security_group_egress_rule" "this" {
-  for_each = local.egress_pairs
+  for_each = local.egress_rules
 
   security_group_id = aws_security_group.this[each.value.audience].id
   cidr_ipv4         = each.value.cidr
@@ -100,11 +76,10 @@ resource "aws_vpc_security_group_egress_rule" "this" {
   description       = "${each.value.protocol} ${each.value.from_port}-${each.value.to_port} to ${each.value.cidr}"
 }
 
-# --- Endpoints ---------------------------------------------------------------------------------------
 resource "aws_ec2_client_vpn_endpoint" "this" {
   for_each = var.audiences
 
-  description            = "${var.name} ${each.key}"
+  description            = "${var.name}-${each.key}"
   server_certificate_arn = var.server_certificate_arn
   client_cidr_block      = each.value.client_cidr
   vpc_id                 = var.vpc_id
@@ -113,8 +88,8 @@ resource "aws_ec2_client_vpn_endpoint" "this" {
   session_timeout_hours  = each.value.session_timeout_hours
   self_service_portal    = each.value.portal_saml_provider_arn == null ? "disabled" : "enabled"
 
-  # The VPC resolver is the VPC CIDR base plus 2. Without it, private zones (such as the private EKS
-  # endpoint name) do not resolve over the tunnel and everything looks connected but nothing works.
+  # The VPC resolver (VPC base address + 2) is needed for private DNS names,
+  # like a private EKS endpoint, to resolve over the VPN.
   dns_servers = coalesce(each.value.dns_servers, [cidrhost(local.vpc_cidr, 2)])
 
   authentication_options {
@@ -137,20 +112,24 @@ resource "aws_ec2_client_vpn_endpoint" "this" {
 }
 
 resource "aws_ec2_client_vpn_network_association" "this" {
-  for_each = local.association_pairs
+  for_each = local.associations
 
   client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.this[each.value.audience].id
   subnet_id              = each.value.subnet
 }
 
-# Route creation and deletion are slow, so the provider defaults cause spurious failures.
-resource "aws_ec2_client_vpn_route" "this" {
-  for_each = local.route_pairs
+resource "aws_ec2_client_vpn_authorization_rule" "this" {
+  for_each = local.authorizations
 
   client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.this[each.value.audience].id
-  destination_cidr_block = each.value.cidr
-  target_vpc_subnet_id   = each.value.subnet
+  target_network_cidr    = each.value.cidr
 
+  # Either one group is allowed, or every signed-in user. AWS takes only one
+  # of these two settings, so the other is left null.
+  access_group_id      = var.audiences[each.value.audience].saml_group_id
+  authorize_all_groups = var.audiences[each.value.audience].saml_group_id == null ? true : null
+
+  # These calls are slow, and the default timeouts are often too short.
   timeouts {
     create = "10m"
     delete = "10m"
@@ -159,17 +138,12 @@ resource "aws_ec2_client_vpn_route" "this" {
   depends_on = [aws_ec2_client_vpn_network_association.this]
 }
 
-resource "aws_ec2_client_vpn_authorization_rule" "this" {
-  for_each = local.authorization_pairs
+resource "aws_ec2_client_vpn_route" "this" {
+  for_each = local.routes
 
   client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.this[each.value.audience].id
-  target_network_cidr    = each.value.cidr
-  description            = "${each.value.audience} to ${each.value.cidr}"
-
-  # With a group ID only that identity provider group may use the route; without one, any signed-in user.
-  # The provider accepts exactly one of the two arguments, so the unused one is null.
-  authorize_all_groups = var.audiences[each.value.audience].saml_group_id == null ? true : null
-  access_group_id      = var.audiences[each.value.audience].saml_group_id
+  destination_cidr_block = each.value.cidr
+  target_vpc_subnet_id   = each.value.subnet
 
   timeouts {
     create = "10m"

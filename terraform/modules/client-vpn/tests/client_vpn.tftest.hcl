@@ -1,4 +1,5 @@
-# Plans the module against a fake AWS provider: no account and no credentials needed.
+# These tests use a mock AWS provider, so they run without an AWS account.
+
 mock_provider "aws" {
   mock_data "aws_vpc" {
     defaults = {
@@ -8,13 +9,13 @@ mock_provider "aws" {
 }
 
 variables {
-  name                   = "test-vpn"
+  name                   = "test"
   vpc_id                 = "vpc-0123456789abcdef0"
-  subnet_ids             = ["subnet-aaaa1111", "subnet-bbbb2222"]
-  server_certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/00000000-0000-0000-0000-000000000000"
+  subnet_ids             = ["subnet-a", "subnet-b"]
+  server_certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/test"
 }
 
-run "one_audience_split_tunnel" {
+run "defaults" {
   command = plan
 
   variables {
@@ -27,37 +28,37 @@ run "one_audience_split_tunnel" {
   }
 
   assert {
-    condition     = length(aws_ec2_client_vpn_endpoint.this) == 1 && length(aws_ec2_client_vpn_network_association.this) == 2
-    error_message = "One endpoint, associated with both subnets."
+    condition     = length(aws_ec2_client_vpn_network_association.this) == 2
+    error_message = "The endpoint should be associated with both subnets."
   }
 
   assert {
     condition     = length(aws_ec2_client_vpn_route.this) == 0
-    error_message = "A VPC-only audience needs no routes: AWS adds the VPC route itself, and a second one fails."
+    error_message = "No routes expected: AWS adds the VPC route itself."
   }
 
   assert {
-    condition     = keys(aws_ec2_client_vpn_authorization_rule.this) == ["platform/10.0.0.0-16"]
-    error_message = "The VPC CIDR needs an authorization rule even though it has no route."
+    condition     = keys(aws_ec2_client_vpn_authorization_rule.this) == ["platform:10.0.0.0/16"]
+    error_message = "The VPC should still have an authorization rule."
   }
 
   assert {
     condition     = aws_ec2_client_vpn_endpoint.this["platform"].dns_servers == tolist(["10.0.0.2"])
-    error_message = "DNS must default to the VPC resolver (VPC CIDR base + 2)."
+    error_message = "DNS should default to the VPC resolver."
   }
 
   assert {
-    condition     = aws_ec2_client_vpn_endpoint.this["platform"].split_tunnel == true && aws_ec2_client_vpn_endpoint.this["platform"].session_timeout_hours == 8
-    error_message = "Defaults: split tunnel, 8-hour sessions."
+    condition     = aws_ec2_client_vpn_endpoint.this["platform"].split_tunnel && aws_ec2_client_vpn_endpoint.this["platform"].session_timeout_hours == 8
+    error_message = "Defaults should be split tunnel and 8-hour sessions."
   }
 
   assert {
     condition     = length(aws_vpc_security_group_egress_rule.this) == 3
-    error_message = "Default egress is 443/tcp, 53/tcp and 53/udp to the VPC."
+    error_message = "Default egress should be 443/tcp, 53/tcp and 53/udp to the VPC."
   }
 }
 
-run "extra_destination_gets_route_per_subnet" {
+run "extra_destination" {
   command = plan
 
   variables {
@@ -72,16 +73,16 @@ run "extra_destination_gets_route_per_subnet" {
 
   assert {
     condition     = length(aws_ec2_client_vpn_route.this) == 2
-    error_message = "172.16.0.0/16 needs one route per subnet, and the VPC CIDR in the list must be ignored."
+    error_message = "172.16.0.0/16 needs a route per subnet, and the VPC should be skipped."
   }
 
   assert {
     condition     = length(aws_ec2_client_vpn_authorization_rule.this) == 2
-    error_message = "One rule for the VPC CIDR and one for the extra network."
+    error_message = "Expected one rule for the VPC and one for 172.16.0.0/16."
   }
 }
 
-run "full_tunnel_adds_default_route" {
+run "full_tunnel" {
   command = plan
 
   variables {
@@ -96,11 +97,11 @@ run "full_tunnel_adds_default_route" {
 
   assert {
     condition     = length([for r in aws_ec2_client_vpn_route.this : r if r.destination_cidr_block == "0.0.0.0/0"]) == 2
-    error_message = "A full tunnel routes 0.0.0.0/0 through every associated subnet."
+    error_message = "A full tunnel needs a 0.0.0.0/0 route per subnet."
   }
 }
 
-run "two_audiences_are_independent" {
+run "two_audiences" {
   command = plan
 
   variables {
@@ -118,17 +119,22 @@ run "two_audiences_are_independent" {
   }
 
   assert {
-    condition     = length(aws_ec2_client_vpn_endpoint.this) == 2 && length(aws_security_group.this) == 2 && length(aws_cloudwatch_log_group.this) == 2
-    error_message = "Each audience has its own endpoint, security group and log group."
+    condition     = length(aws_ec2_client_vpn_endpoint.this) == 2 && length(aws_security_group.this) == 2
+    error_message = "Each audience should get its own endpoint and security group."
   }
 
   assert {
-    condition     = aws_ec2_client_vpn_authorization_rule.this["developers/10.0.0.0-16"].access_group_id == "group-1" && aws_ec2_client_vpn_authorization_rule.this["platform/10.0.0.0-16"].authorize_all_groups == true
-    error_message = "A saml_group_id limits that audience only."
+    condition     = aws_ec2_client_vpn_authorization_rule.this["developers:10.0.0.0/16"].access_group_id == "group-1"
+    error_message = "developers should be limited to its group."
+  }
+
+  assert {
+    condition     = aws_ec2_client_vpn_authorization_rule.this["platform:10.0.0.0/16"].authorize_all_groups
+    error_message = "platform has no group, so every signed-in user should be allowed."
   }
 }
 
-run "rejects_overlapping_client_cidr" {
+run "same_client_cidr_twice" {
   command = plan
 
   variables {
@@ -147,7 +153,7 @@ run "rejects_overlapping_client_cidr" {
   expect_failures = [var.audiences]
 }
 
-run "rejects_bad_session_timeout" {
+run "bad_session_timeout" {
   command = plan
 
   variables {
@@ -156,6 +162,21 @@ run "rejects_bad_session_timeout" {
         client_cidr           = "10.100.0.0/22"
         saml_provider_arn     = "arn:aws:iam::111111111111:saml-provider/a"
         session_timeout_hours = 7
+      }
+    }
+  }
+
+  expect_failures = [var.audiences]
+}
+
+run "client_cidr_too_small" {
+  command = plan
+
+  variables {
+    audiences = {
+      a = {
+        client_cidr       = "10.100.0.0/24"
+        saml_provider_arn = "arn:aws:iam::111111111111:saml-provider/a"
       }
     }
   }
