@@ -211,3 +211,21 @@ run "existing_log_group" {
     error_message = "The endpoint should log to the existing group."
   }
 }
+
+run "log_stream_per_audience" {
+  command = plan
+
+  variables {
+    audiences = {
+      platform = {
+        client_cidr       = "10.100.0.0/22"
+        saml_provider_arn = "arn:aws:iam::111111111111:saml-provider/a"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_ec2_client_vpn_endpoint.this["platform"].connection_log_options[0].cloudwatch_log_stream == "connections"
+    error_message = "The endpoint should use the log stream the module creates."
+  }
+}

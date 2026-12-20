@@ -59,6 +59,15 @@ resource "aws_cloudwatch_log_group" "this" {
   kms_key_id        = var.log_kms_key_arn
 }
 
+# The stream is created here, not by AWS, so the endpoint can be moved to another log group.
+# If AWS makes the stream itself, it keeps the old stream name when the group changes, and the update fails.
+resource "aws_cloudwatch_log_stream" "this" {
+  for_each = var.audiences
+
+  name           = "connections"
+  log_group_name = local.log_group_names[each.key]
+}
+
 # Traffic from VPN clients reaches the VPC from the endpoint's network
 # interface, so targets should allow this security group, not the client CIDR.
 resource "aws_security_group" "this" {
@@ -105,8 +114,9 @@ resource "aws_ec2_client_vpn_endpoint" "this" {
   }
 
   connection_log_options {
-    enabled              = true
-    cloudwatch_log_group = local.log_group_names[each.key]
+    enabled               = true
+    cloudwatch_log_group  = local.log_group_names[each.key]
+    cloudwatch_log_stream = aws_cloudwatch_log_stream.this[each.key].name
   }
 
   client_login_banner_options {
