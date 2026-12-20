@@ -11,4 +11,12 @@ directory:
 quiet: true
 compact: true
 
-skip-check: []
+skip-check:
+  # Apply role (terraform/bootstrap)
+  - CKV_AWS_356 # Client VPN, security group and ACM actions cannot be limited to one resource, so they use "*" and are limited to one region by a condition. IAM, Lambda, logs and SSM are limited by name.
+
+  # State bucket (terraform/bootstrap)
+  - CKV_AWS_144 # No copy in a second region: the lab is one region, and the bucket is versioned.
+  - CKV_AWS_145 # S3-managed encryption, not KMS: the bucket must exist before any KMS key another root creates.
+  - CKV_AWS_18  # No access logs: they would need a second bucket for one small state bucket.
+  - CKV2_AWS_62 # Nothing needs to react to changes in the state bucket.
