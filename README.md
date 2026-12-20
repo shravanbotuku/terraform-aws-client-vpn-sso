@@ -61,7 +61,7 @@ The `terraform/` roots show a full setup. They are applied from GitHub Actions i
 | Root | What it does | Kept between uses |
 |---|---|---|
 | `bootstrap` | State bucket and CI roles, applied once by hand | yes |
-| `identity` | IAM SAML providers | yes |
+| `identity` | IAM SAML providers and the connection log groups | yes |
 | `vpn` | Endpoints, security groups, logs, and the rule that opens the EKS API | no, destroy it after use |
 
 Day routine: apply `vpn`, run `scripts/get-client-config.sh`, import the file in the AWS VPN Client, connect,

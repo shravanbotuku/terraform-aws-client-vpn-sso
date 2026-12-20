@@ -6,6 +6,7 @@ repeating manual steps.
 | What | Purpose |
 |---|---|
 | IAM SAML provider `client-vpn-<env>-<audience>-client` | One per audience. Built from the metadata of the audience's VPN client app, read from SSM at `/client-vpn/saml/<audience>/client`. |
+| Log group `/<project>/<env>/<audience>` | Connection logs of the audience, kept after the VPN is destroyed. The `vpn` root sends the endpoint logs here. |
 | IAM SAML provider `client-vpn-<env>-<audience>-portal` | Optional, one per audience with a self-service portal. Metadata at `/client-vpn/saml/<audience>/portal`. |
 | Server certificate (looked up) | Imported by `scripts/issue-server-cert.sh`, found by its tag `Name=client-vpn-<env>-server`. The plan fails until it exists. |
 

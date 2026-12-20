@@ -40,7 +40,7 @@ and not built yet.
 terraform/
   modules/client-vpn/   the reusable module, with offline tests
   bootstrap/            state bucket and CI roles, applied once by hand
-  identity/             SAML providers, kept between lab days
+  identity/             SAML providers and connection log groups, kept between lab days
   vpn/                  the lab's endpoints, created and destroyed each day
 examples/
   minimal/              one audience, one subnet
@@ -98,7 +98,9 @@ reaches the VPC from the endpoint's network interface, so targets allow this sec
 
 ### Logging
 
-Each endpoint has a CloudWatch log group for connection logs, kept 365 days by default, with an optional KMS key.
+Each endpoint writes connection logs to a CloudWatch log group, kept 365 days by default, with an optional KMS key.
+By default the module creates the log group. In the lab the groups are created by `terraform/identity` and passed in
+(`existing_log_group_names`), so the logs are still there after the VPN is destroyed.
 
 ## 5. The lab
 
@@ -166,8 +168,8 @@ Not yet measured: destroy time, cost of a lab day from Cost Explorer, a connecti
 ### Open findings
 
 - **Connection logs arrive late.** Events were delivered about 17 minutes after the session ended. Do not
-  rely on them for live monitoring, and read them before destroying the stack, because the log group is destroyed
-  with it. Set `log_retention_days` and keep the stack if you need the history.
+  rely on them for live monitoring. In the lab they are kept after destroy, because the log groups belong to
+  `terraform/identity`.
 - **Second audience not tested.** The module supports several audiences and its tests cover it, but a second
   endpoint has not been applied in the lab.
 

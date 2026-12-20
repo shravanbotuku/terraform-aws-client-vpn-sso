@@ -6,7 +6,7 @@ It calls the module in `../modules/client-vpn`.
 | Created | Notes |
 |---|---|
 | One Client VPN endpoint per audience in `params/<env>`, associated with the subnets listed there | $0.10 per association-hour, plus $0.05 per connection-hour |
-| One security group and one log group per audience | free; the log group is destroyed with the endpoint |
+| One security group per audience | free |
 | One ingress rule on the EKS cluster security group, TCP 443, source the audience's VPN security group | only for audiences with `eks_api_access = true`; destroyed with the VPN |
 
 It looks up, by name: the platform VPC and subnets, the EKS cluster, the imported server certificate and the SAML

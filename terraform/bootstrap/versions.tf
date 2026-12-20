@@ -7,7 +7,4 @@ terraform {
       version = "~> 6.75"
     }
   }
-
-  # No backend block: this root creates the state bucket that every other root
-  # uses, so its own state stays in a local file (see README.md).
 }

@@ -5,6 +5,12 @@ data "aws_vpc" "this" {
 locals {
   vpc_cidr = data.aws_vpc.this.cidr_block
 
+  # Use an existing log group when one is given, otherwise the one this module creates.
+  log_group_names = {
+    for name in keys(var.audiences) :
+    name => try(var.existing_log_group_names[name], aws_cloudwatch_log_group.this[name].name)
+  }
+
   # The networks each audience can reach. The VPC is always one of them.
   networks = {
     for name, audience in var.audiences : name => distinct(concat(
@@ -46,7 +52,7 @@ locals {
 }
 
 resource "aws_cloudwatch_log_group" "this" {
-  for_each = var.audiences
+  for_each = { for name, audience in var.audiences : name => audience if !contains(keys(var.existing_log_group_names), name) }
 
   name              = "${var.log_group_prefix}/${var.name}-${each.key}"
   retention_in_days = var.log_retention_days
@@ -100,7 +106,7 @@ resource "aws_ec2_client_vpn_endpoint" "this" {
 
   connection_log_options {
     enabled              = true
-    cloudwatch_log_group = aws_cloudwatch_log_group.this[each.key].name
+    cloudwatch_log_group = local.log_group_names[each.key]
   }
 
   client_login_banner_options {

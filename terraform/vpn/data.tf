@@ -39,3 +39,10 @@ data "aws_iam_saml_provider" "portal" {
 
   arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:saml-provider/${local.name}-${each.key}-portal"
 }
+
+# Created by terraform/identity, so the logs outlive this stack.
+data "aws_cloudwatch_log_group" "vpn" {
+  for_each = var.audiences
+
+  name = "/${var.project}/${var.environment}/${each.key}"
+}

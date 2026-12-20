@@ -183,3 +183,31 @@ run "client_cidr_too_small" {
 
   expect_failures = [var.audiences]
 }
+
+run "existing_log_group" {
+  command = plan
+
+  variables {
+    existing_log_group_names = { platform = "/existing/platform" }
+    audiences = {
+      platform = {
+        client_cidr       = "10.100.0.0/22"
+        saml_provider_arn = "arn:aws:iam::111111111111:saml-provider/a"
+      }
+      developers = {
+        client_cidr       = "10.100.4.0/22"
+        saml_provider_arn = "arn:aws:iam::111111111111:saml-provider/b"
+      }
+    }
+  }
+
+  assert {
+    condition     = keys(aws_cloudwatch_log_group.this) == ["developers"]
+    error_message = "A log group should be created only for the audience without an existing one."
+  }
+
+  assert {
+    condition     = aws_ec2_client_vpn_endpoint.this["platform"].connection_log_options[0].cloudwatch_log_group == "/existing/platform"
+    error_message = "The endpoint should log to the existing group."
+  }
+}

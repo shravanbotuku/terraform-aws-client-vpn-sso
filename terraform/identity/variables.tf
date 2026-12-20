@@ -34,3 +34,8 @@ variable "saml_portal_audiences" {
   description = "Audiences whose portal SAML metadata is in SSM at /<project>/saml/<audience>/portal."
   type        = set(string)
 }
+
+variable "log_retention_days" {
+  description = "How long to keep the VPN connection logs."
+  type        = number
+}

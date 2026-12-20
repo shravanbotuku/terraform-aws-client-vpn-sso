@@ -7,6 +7,8 @@ module "client_vpn" {
   server_certificate_arn = data.aws_acm_certificate.server.arn
   banner_text            = "Authorized use only. Connections are logged."
 
+  existing_log_group_names = { for name, group in data.aws_cloudwatch_log_group.vpn : name => group.name }
+
   audiences = {
     for name, audience in var.audiences : name => {
       client_cidr              = audience.client_cidr
