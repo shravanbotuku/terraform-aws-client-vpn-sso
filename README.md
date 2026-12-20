@@ -10,6 +10,7 @@ each endpoint has its own tunnel mode, network reach, session length and logs. T
 - Routes and authorization rules come from one list of destinations, so they cannot drift apart.
 - Access to the target is granted to the endpoint's security group, not to an address range.
 - Written from scratch as plain `aws_*` resources, with no community modules.
+- Used by Git source: `github.com/shravanbotuku/terraform-aws-client-vpn-sso//terraform/modules/client-vpn?ref=<tag>`.
 
 See [docs/architecture.md](docs/architecture.md) for the design, the ADRs and the limits.
 

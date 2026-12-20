@@ -35,28 +35,32 @@ through access entries. The same group therefore controls both the VPN and Kuber
 ## 3. Repository layout
 
 ```
-/                       the module (root module, as the Terraform Registry expects)
-  main.tf               one Client VPN endpoint per audience
-  network.tf            subnet associations, routes, authorization rules
-  security_groups.tf    one security group per endpoint, egress limited to its destinations
-  logging.tf            one CloudWatch log group per endpoint
-  connect_handler.tf    optional client connect handler (Lambda)
-  variables.tf, outputs.tf, versions.tf
-  lambda/connect_handler/   handler source (Python)
-  tests/                terraform test with mocked providers (no AWS account needed)
-examples/
+terraform/
+  modules/client-vpn/   the reusable module
+    main.tf             one Client VPN endpoint per audience
+    network.tf          subnet associations, routes, authorization rules
+    security_groups.tf  one security group per endpoint, egress limited to its destinations
+    logging.tf          one CloudWatch log group per endpoint
+    connect_handler.tf  optional client connect handler (Lambda)
+    variables.tf, outputs.tf, versions.tf
+    lambda/             handler source (Python)
+    tests/              terraform test with mocked providers (no AWS account needed)
+  bootstrap/            state bucket, CI roles (applied once, by hand)
+  identity/             ACM server certificate, IAM SAML providers (kept between days, about $0)
+  vpn/                  calls the module for the lab (created and destroyed each day)
+    params/{dev,...}/terraform.tfvars   one file per environment, as in the platform repo
+examples/               for people who use the module
   minimal/              one endpoint, one subnet, split tunnel
   multi-audience/       platform and developers endpoints with different reach
   private-eks/          access to a private EKS API (security group rule, DNS)
-deploy/                 the author's lab, applied through GitHub Actions
-  bootstrap/            state bucket, GitHub OIDC roles, budget alert (applied once, by hand)
-  identity/             ACM server certificate, IAM SAML providers (kept between days, about $0)
-  vpn/                  calls the module for the lab (created and destroyed each day)
 docs/                   architecture, ADRs, runbooks, IdP setup guides, troubleshooting
 scripts/                preflight, validate-all, get-client-config, teardown-check
 ```
 
-The module itself is plain `aws_*` resources written in this repository. No community modules are used.
+The folder layout follows `eks-platform-infra`: one root per layer under `terraform/`, parameters in
+`params/<env>/`, modules in `terraform/modules/`. Others use the module by Git source, for example
+`github.com/shravanbotuku/terraform-aws-client-vpn-sso//terraform/modules/client-vpn?ref=v1.0.0`.
+The module is plain `aws_*` resources written in this repository. No community modules are used.
 
 ## 4. Module design
 
@@ -133,7 +137,7 @@ with `AWSClientVPN-`.
 - Logs are encrypted with an optional KMS key. When none is given, CloudWatch's default encryption is used.
 - `docs/runbooks/queries.md` holds Logs Insights queries, such as who connected and for how long.
 
-## 5. The lab (deploy/)
+## 5. The lab (terraform/)
 
 | Setting | Value | Why |
 |---|---|---|
@@ -152,17 +156,17 @@ The client CIDRs avoid the platform VPCs: 10.0.0.0/16 (dev), 10.1.0.0/16 (qa) an
 ### Order of operations
 
 1. The platform network and cluster are applied first, from the other repository.
-2. `deploy/vpn` is applied through the GitHub Actions workflow (workflow_dispatch on main).
+2. `terraform/vpn` is applied through the GitHub Actions workflow (workflow_dispatch on main).
 3. `scripts/get-client-config.sh` downloads the day's `.ovpn` file. The endpoint DNS name changes every day.
 4. Work.
-5. `deploy/vpn` is destroyed through the destroy workflow, before the platform.
+5. `terraform/vpn` is destroyed through the destroy workflow, before the platform.
 6. `scripts/teardown-check.sh` confirms that no endpoint, network interface or rule is left.
 
-`deploy/identity` (the certificate and SAML providers) stays between days, at about $0.
+`terraform/identity` (the certificate and SAML providers) stays between days, at about $0.
 
 ### State and CI
 
-- The repository has its own state bucket and its own plan and apply roles, created by `deploy/bootstrap`.
+- The repository has its own state bucket and its own plan and apply roles, created by `terraform/bootstrap`.
 - The account's existing GitHub OIDC provider is looked up, not created again.
 - Plans run on pull requests and are posted as a comment, with the account ID replaced by `<account-id>`.
 - Apply and destroy run from main by workflow_dispatch.
@@ -203,7 +207,7 @@ figures from the bill are added after each run.
 9. ACM public server certificate with DNS validation, over an imported self-signed certificate.
 10. A persistent identity stack and a daily endpoint stack.
 11. Client connect handler for client policy; named as not a device-health check.
-12. Own module written as plain resources; published to the Terraform Registry; no community modules.
+12. Own module written as plain resources, used by Git source (not published to the Terraform Registry, which needs the module at the repo root); no community modules.
 13. Own state bucket and CI roles; the existing GitHub OIDC provider is reused.
 
 ## 9. Limits (stated in the README)
