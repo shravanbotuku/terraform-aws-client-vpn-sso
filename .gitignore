@@ -13,16 +13,16 @@ override.tf.json
 .terraformrc
 terraform.rc
 
-# Ad-hoc variable files stay local. The lab's per-environment files in deploy/<root>/params/<env>/
+# Ad-hoc variable files stay local. The lab's per-environment files in terraform/<root>/params/<env>/
 # are committed on purpose: they hold sizes, CIDRs and flags, never account IDs or secrets.
 *.tfvars
 *.tfvars.json
-!deploy/*/params/*/terraform.tfvars
+!terraform/*/params/*/terraform.tfvars
 
 # backend.tf only declares an empty S3 backend; bucket name is passed at init time.
 backend.hcl
 
-# .terraform.lock.hcl is NOT ignored for roots (deploy/*, examples/*): it pins provider versions and hashes.
+# .terraform.lock.hcl is NOT ignored for roots (terraform/*, examples/*): it pins provider versions and hashes.
 
 # --- VPN client files ---
 # A downloaded client config names the day's endpoint and must never be committed.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs "terraform init -backend=false" and "terraform validate" in the module, every example
-# and every deploy root. No backend and no AWS access are needed. Used by CI and runnable
+# Runs "terraform init -backend=false" and "terraform validate" in the modules, every example
+# and every Terraform root. No backend and no AWS access are needed. Used by CI and runnable
 # locally in Git Bash.
 set -euo pipefail
 

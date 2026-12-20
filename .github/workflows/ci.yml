@@ -38,14 +38,15 @@ jobs:
         run: scripts/validate-all.sh
 
       # Runs the module's tests against a fake AWS provider: no account needed.
-      - name: Test the module
+      - name: Test the modules
         run: |
-          if [ -d tests ]; then
-            terraform init -backend=false -input=false
-            terraform test
-          else
-            echo "No module tests yet."
-          fi
+          for dir in terraform/modules/*/; do
+            [ -d "${dir}tests" ] || continue
+            echo "::group::${dir}"
+            terraform -chdir="${dir}" init -backend=false -input=false
+            terraform -chdir="${dir}" test
+            echo "::endgroup::"
+          done
 
   tflint:
     runs-on: ubuntu-latest
