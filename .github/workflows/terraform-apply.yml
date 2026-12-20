@@ -1,0 +1,111 @@
+name: terraform-apply
+
+# Runs only when someone presses "Run workflow" on main and picks an environment and a root.
+# It makes a plan, prints it in the run summary, and applies that same saved plan.
+# There is no approval step: the pull request that changed the code was already reviewed,
+# and its plan was posted on it. The job runs in the GitHub environment of the same
+# name, which holds the apply role and the state bucket, and allows only main.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment"
+        required: true
+        type: choice
+        options: [dev]
+      root:
+        description: "Terraform root to apply (apply in order: identity, vpn)"
+        required: true
+        type: choice
+        options: [identity, vpn]
+
+# Two runs at once would fight over the state; queue them instead.
+# terraform-destroy uses the same group.
+concurrency:
+  group: terraform-state-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # Client VPN associations and routes are slow to create and delete
+    environment: ${{ inputs.environment }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      ROOT: ${{ inputs.root }}
+      # Secrets in the GitHub environment (they contain the account ID; Actions masks secrets).
+      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: terraform/${{ inputs.root }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the root has code
+        run: |
+          if ! ls ./*.tf >/dev/null 2>&1; then
+            echo "terraform/${ROOT} has no Terraform code yet." >&2
+            exit 1
+          fi
+
+      - name: Check that the environment is set up
+        env:
+          APPLY_ROLE: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+        run: |
+          if [ -z "${APPLY_ROLE}" ] || [ -z "${TF_STATE_BUCKET}" ]; then
+            echo "The GitHub environment ${ENVIRONMENT} has no AWS_APPLY_ROLE_ARN or TF_STATE_BUCKET secret." >&2
+            echo "Apply terraform/bootstrap in its account and set them (see terraform/bootstrap/README.md)." >&2
+            exit 1
+          fi
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.0
+          terraform_wrapper: false
+
+      - name: Log in to AWS (apply role)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+          aws-region: us-east-1 # keep equal to region in params/<env>
+          mask-aws-account-id: true # the repo is public: hide the account ID in the logs
+          role-duration-seconds: 7200
+
+      - name: Terraform init
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=${ENVIRONMENT}/${ROOT}.tfstate"
+
+      - name: Terraform plan
+        run: |
+          terraform plan -input=false -no-color \
+            -var-file="params/${ENVIRONMENT}/terraform.tfvars" -out=tfplan
+          terraform show -no-color tfplan > plan.txt
+          # Log masking does not cover the run summary, so replace it here.
+          account_id="$(aws sts get-caller-identity --query Account --output text)"
+          sed -i "s/${account_id}/<account-id>/g" plan.txt
+
+      - name: Show the plan in the run summary
+        run: |
+          {
+            echo "### Plan applied (${ROOT}, ${ENVIRONMENT})"
+            echo '```text'
+            cat plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Terraform refuses a saved plan if the state changed since it was made.
+      - name: Terraform apply
+        run: terraform apply -input=false tfplan
