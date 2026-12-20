@@ -73,6 +73,7 @@ resource "aws_vpc_security_group_egress_rule" "this" {
   ip_protocol       = each.value.protocol
   from_port         = each.value.from_port
   to_port           = each.value.to_port
+  description       = "${each.value.protocol} ${each.value.from_port}-${each.value.to_port} to ${each.value.cidr}"
 }
 
 resource "aws_ec2_client_vpn_endpoint" "this" {
