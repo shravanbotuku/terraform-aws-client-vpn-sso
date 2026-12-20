@@ -11,17 +11,33 @@ Applied once per AWS account, by hand, before anything else. It creates what the
 
 Cost: about $0 (a few KB in S3; IAM is free). No budget is created here: the account already has the $25 budget.
 
-## Why its state is local
+## Where its state is kept
 
-This root creates the bucket that holds the other state, so its own state stays in a local file. Keep that file
-safe; if it is lost, the resources still exist and can be brought back with `terraform import`.
+This root creates the bucket that holds the other state, so it cannot use that bucket the first time. The state
+moves there in a second step, so it is versioned and not tied to one PC.
 
-## Use
+**First time, in a new account** (the bucket does not exist yet):
 
 ```bash
-export AWS_PROFILE=lab-admin
+export AWS_PROFILE=<your profile>
 cd terraform/bootstrap
+mv backend.tf backend.tf.off      # use a local state file for this one apply
 terraform init
+terraform plan  -var-file=params/dev/terraform.tfvars -out=bootstrap.tfplan
+terraform apply bootstrap.tfplan
+mv backend.tf.off backend.tf      # now point the root at the bucket it created
+terraform init -migrate-state \
+  -backend-config="bucket=$(terraform output -raw state_bucket_name)" \
+  -backend-config="key=dev/bootstrap.tfstate"
+```
+
+Answer `yes` when it asks to copy the state. Check with `terraform state list`, then delete the local
+`terraform.tfstate` and `terraform.tfstate.backup`.
+
+**After that**, every run is the same as for the other roots:
+
+```bash
+terraform init -backend-config="bucket=<state bucket>" -backend-config="key=dev/bootstrap.tfstate"
 terraform plan  -var-file=params/dev/terraform.tfvars -out=bootstrap.tfplan
 terraform apply bootstrap.tfplan
 ```

@@ -35,3 +35,12 @@ resource "aws_iam_saml_provider" "this" {
   name                   = "${local.name}-${each.key}"
   saml_metadata_document = data.aws_ssm_parameter.saml_metadata[each.key].value
 }
+
+# Connection logs live here, not in the vpn stack, so they are still there after the VPN is destroyed.
+# The vpn root sends each endpoint's logs to these groups.
+resource "aws_cloudwatch_log_group" "vpn" {
+  for_each = var.saml_audiences
+
+  name              = "/${var.project}/${var.environment}/${each.key}"
+  retention_in_days = var.log_retention_days
+}

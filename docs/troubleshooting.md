@@ -55,8 +55,8 @@ Text output can end with a carriage return, so a comparison such as `= "None"` f
 
 Connection logs can arrive late. On 2026-12-20 the log stream was created about 17 minutes after the session
 ended, and until then the group was empty. Wait 20 minutes before assuming logging is broken. Check that the
-endpoint shows `ConnectionLogOptions.Enabled = true`. The log group is deleted with the VPN stack, so read the
-logs before you destroy it.
+endpoint shows `ConnectionLogOptions.Enabled = true`. If the module created the log group, it is deleted with the
+VPN. Pass `existing_log_group_names` to keep the logs after a destroy.
 
 ## Slow apply (seen)
 

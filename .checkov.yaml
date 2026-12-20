@@ -22,3 +22,6 @@ skip-check:
   - CKV_AWS_145 # S3-managed encryption, not KMS: the bucket must exist before any KMS key another root creates.
   - CKV_AWS_18  # No access logs: they would need a second bucket for one small state bucket.
   - CKV2_AWS_62 # Nothing needs to react to changes in the state bucket.
+
+  # Connection log group (terraform/identity)
+  - CKV_AWS_158 # CloudWatch default encryption is used. A KMS key is optional in the module (log_kms_key_arn).

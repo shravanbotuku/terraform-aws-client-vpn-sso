@@ -10,5 +10,5 @@ output "security_group_ids" {
 
 output "log_group_names" {
   description = "Connection log group for each audience."
-  value       = { for name, group in aws_cloudwatch_log_group.this : name => group.name }
+  value       = local.log_group_names
 }

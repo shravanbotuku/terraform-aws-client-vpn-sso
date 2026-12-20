@@ -87,3 +87,9 @@ variable "audiences" {
     error_message = "session_timeout_hours must be 8, 10, 12 or 24."
   }
 }
+
+variable "existing_log_group_names" {
+  description = "Log groups that already exist, by audience. The module creates a log group only for audiences not listed here. Use this to keep logs when the VPN is destroyed."
+  type        = map(string)
+  default     = {}
+}
