@@ -4,5 +4,5 @@ environment            = "dev"
 github_repository_name = "shravanbotuku/terraform-aws-client-vpn-sso"
 
 # Add an audience here once its SAML metadata is in SSM.
-saml_audiences        = []
+saml_audiences        = ["platform"]
 saml_portal_audiences = []
