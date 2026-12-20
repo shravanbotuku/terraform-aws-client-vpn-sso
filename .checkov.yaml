@@ -13,7 +13,9 @@ compact: true
 
 skip-check:
   # Apply role (terraform/bootstrap)
-  - CKV_AWS_356 # Client VPN, security group and ACM actions cannot be limited to one resource, so they use "*" and are limited to one region by a condition. IAM, Lambda, logs and SSM are limited by name.
+  # Client VPN, security group and ACM actions cannot be limited to one resource, so they use "*" and a region condition.
+  # IAM, Lambda, logs and SSM are limited by name.
+  - CKV_AWS_356
 
   # State bucket (terraform/bootstrap)
   - CKV_AWS_144 # No copy in a second region: the lab is one region, and the bucket is versioned.
