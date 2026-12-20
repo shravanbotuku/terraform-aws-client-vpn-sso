@@ -1,0 +1,123 @@
+name: ci
+
+# The quality gate. Every job must pass before a pull request is merged.
+# Secrets are scanned by secret-scan.yml, workflow files by workflow-lint.yml.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.0
+          terraform_wrapper: false
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive -diff .
+
+      # No backend and no AWS access: this only checks that the code is valid.
+      - name: Validate every root and module
+        run: scripts/validate-all.sh
+
+      # Runs the module's tests against a fake AWS provider: no account needed.
+      - name: Test the module
+        run: |
+          if [ -d tests ]; then
+            terraform init -backend=false -input=false
+            terraform test
+          else
+            echo "No module tests yet."
+          fi
+
+  tflint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tflint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.66.0
+
+      - name: Run tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # to download the AWS ruleset
+        run: |
+          tflint --init --config "${PWD}/.tflint.hcl"
+          tflint --recursive --config "${PWD}/.tflint.hcl"
+
+  checkov:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      - name: Run checkov
+        run: |
+          pip install checkov==3.4.15
+          checkov --config-file .checkov.yaml
+
+  yamllint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      - name: Run yamllint
+        run: |
+          pip install yamllint==1.38.0
+          yamllint --strict .
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # shellcheck is preinstalled on the runner, so no third-party action is needed.
+      - name: Run shellcheck
+        run: |
+          shopt -s nullglob
+          files=(scripts/*.sh)
+          if [ "${#files[@]}" -gt 0 ]; then shellcheck "${files[@]}"; fi

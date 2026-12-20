@@ -1,0 +1,28 @@
+# Dependabot keeps pinned dependencies current.
+# Terraform roots, Helm values and Dockerfiles get their own entries in the pull
+# requests that add those directories.
+#
+# HashiCorp pause: HashiCorp's CI was breached on 2026-12-05 (bulletin
+# HCSEC-2026-64) and it asked users to pause automated upgrades. The ignore rules
+# stop Dependabot from proposing HashiCorp updates (setup-terraform and, later,
+# the Terraform providers). Remove them once HashiCorp reports its investigation
+# is finished and releases are verified.
+version: 2
+updates:
+  # GitHub Actions are pinned to commit SHAs; Dependabot bumps the SHA
+  # and the version comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week after a release before proposing it, so a compromised
+    # release is more likely to be caught and pulled before we pin it.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "hashicorp/*"
+    commit-message:
+      prefix: ci

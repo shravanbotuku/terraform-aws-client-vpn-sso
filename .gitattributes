@@ -1,0 +1,9 @@
+# Normalise line endings to LF (the repo is edited on Windows; CI runs on Linux).
+* text=auto eol=lf
+
+*.sh       text eol=lf
+*.tf       text eol=lf
+*.tftpl    text eol=lf
+*.groovy   text eol=lf
+*.png      binary
+*.jpg      binary
