@@ -62,3 +62,9 @@ VPN. Pass `existing_log_group_names` to keep the logs after a destroy.
 
 The subnet association took 6 min 34 s in the lab run, and routes and rules can be slow too. The module sets
 10-minute timeouts.
+
+## Changing the log group of a running endpoint fails (seen)
+
+Error: `InvalidParameterValue: Cloudwatch log stream cvpn-endpoint-... not found`. If AWS creates the log stream
+itself, the provider keeps sending the old stream name when the log group changes, and AWS cannot find it in the
+new group. The module now creates the stream (`connections`) itself, so the group can be changed in place.
