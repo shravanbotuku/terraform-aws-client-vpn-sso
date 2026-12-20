@@ -1,0 +1,14 @@
+# checkov settings. Run from the repository root:
+#   checkov --config-file .checkov.yaml
+#
+# This is the one place where checks are switched off, and why. A skipped check
+# is off everywhere, so keep this list short. Each entry is added in the pull
+# request that needs it, with its reason.
+framework:
+  - terraform
+directory:
+  - .
+quiet: true
+compact: true
+
+skip-check: []
