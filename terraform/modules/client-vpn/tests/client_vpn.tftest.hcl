@@ -229,3 +229,25 @@ run "log_stream_per_audience" {
     error_message = "The endpoint should use the log stream the module creates."
   }
 }
+
+run "extra_egress_port" {
+  command = plan
+
+  variables {
+    audiences = {
+      platform = {
+        client_cidr       = "10.100.0.0/22"
+        saml_provider_arn = "arn:aws:iam::111111111111:saml-provider/a"
+        egress = [
+          { protocol = "tcp", from_port = 443, to_port = 443 },
+          { protocol = "tcp", from_port = 5432, to_port = 5432 },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition     = length(aws_vpc_security_group_egress_rule.this) == 2
+    error_message = "Each listed port should get one egress rule."
+  }
+}

@@ -41,7 +41,7 @@ module "client_vpn" {
 | `destinations` | `[]` | Extra networks to reach, such as a peered VPC. The VPC itself is always included. |
 | `saml_group_id` | `null` | Only this IdP group may connect. `null` allows every signed-in user. |
 | `dns_servers` | VPC resolver | DNS servers for clients. The default resolves private DNS names in the VPC. |
-| `egress` | 443/tcp, 53/tcp, 53/udp | Ports the endpoint's security group may send to. |
+| `egress` | 443/tcp, 53/tcp, 53/udp | Ports the endpoint's security group may send to. Add a port (for example 5432/tcp for PostgreSQL) to reach more than the cluster API. |
 
 ## Notes
 

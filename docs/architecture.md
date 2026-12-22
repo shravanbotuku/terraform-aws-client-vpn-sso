@@ -86,6 +86,13 @@ tunnel connects but the private EKS API name does not resolve.
 Each endpoint has its own security group, with egress only to its networks and ports. Traffic from VPN clients
 reaches the VPC from the endpoint's network interface, so targets allow this security group, not the client CIDR.
 
+The ports are set per audience with `egress` (default 443/tcp, 53/tcp and 53/udp). In the lab, `platform` also has
+5432/tcp, so database administrators can reach PostgreSQL. A database allows the VPN by naming its security group
+(`<name>-<audience>-vpn`, here `client-vpn-dev-platform-vpn`) in its own ingress rule. That makes an order:
+
+- Apply the VPN before the stack that has the database rule, because the group must exist first.
+- Destroy that stack before the VPN. While a rule still refers to the group, AWS refuses to delete it.
+
 ### Certificates and SAML
 
 - `scripts/issue-server-cert.sh` makes a new CA, signs one server certificate with it, imports it into ACM and
