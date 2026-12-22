@@ -15,6 +15,7 @@ module "client_vpn" {
       split_tunnel             = audience.split_tunnel
       destinations             = audience.destinations
       saml_group_id            = audience.saml_group_id
+      egress                   = audience.egress
       saml_provider_arn        = data.aws_iam_saml_provider.client[name].arn
       portal_saml_provider_arn = audience.portal ? data.aws_iam_saml_provider.portal[name].arn : null
     }

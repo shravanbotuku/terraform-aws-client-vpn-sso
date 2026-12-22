@@ -18,5 +18,5 @@ providers made by `terraform/identity`. Nothing is written down that contains th
 2. Apply this root: workflow `terraform-apply`, environment `dev`, root `vpn`.
 3. `AWS_PROFILE=lab-admin scripts/get-client-config.sh client-vpn-dev platform`, import the file in the AWS VPN Client.
 4. Connect (browser sign-in with MFA), then `aws eks update-kubeconfig --name platform-dev` and `kubectl get nodes`.
-5. At the end: workflow `terraform-destroy`, root `vpn`, **before** the platform is destroyed.
+5. At the end: workflow `terraform-destroy`, root `vpn`, **before** the platform is destroyed. Destroy any stack whose security group rule refers to the VPN group (for example a database) first, or AWS refuses to delete the group.
 6. `AWS_PROFILE=lab-admin scripts/teardown-check.sh client-vpn-dev platform-dev` must print only `clean`.

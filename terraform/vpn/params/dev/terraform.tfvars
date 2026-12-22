@@ -13,5 +13,13 @@ audiences = {
   platform = {
     client_cidr    = "10.100.0.0/22"
     eks_api_access = true
+
+    # Cluster API and DNS, plus PostgreSQL for the database administrators.
+    egress = [
+      { protocol = "tcp", from_port = 443, to_port = 443 },
+      { protocol = "tcp", from_port = 53, to_port = 53 },
+      { protocol = "udp", from_port = 53, to_port = 53 },
+      { protocol = "tcp", from_port = 5432, to_port = 5432 },
+    ]
   }
 }

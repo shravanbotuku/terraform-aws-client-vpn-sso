@@ -68,3 +68,9 @@ The subnet association took 6 min 34 s in the lab run, and routes and rules can 
 Error: `InvalidParameterValue: Cloudwatch log stream cvpn-endpoint-... not found`. If AWS creates the log stream
 itself, the provider keeps sending the old stream name when the log group changes, and AWS cannot find it in the
 new group. The module now creates the stream (`connections`) itself, so the group can be changed in place.
+
+## A port works inside the VPC but not through the VPN
+
+The endpoint's security group sends traffic to the VPC only on the ports listed in `egress`. The default is 443/tcp and
+53 tcp and udp. Add the port to `egress` of the audience in `params/<env>/terraform.tfvars` and apply the `vpn` root.
+The target (for example a database) must also allow the VPN security group in its own ingress rule.

@@ -44,5 +44,10 @@ variable "audiences" {
     eks_api_access = optional(bool, false)
     destinations   = optional(list(string), [])
     saml_group_id  = optional(string)
+    egress = optional(list(object({
+      protocol  = string
+      from_port = number
+      to_port   = number
+    })))
   }))
 }
