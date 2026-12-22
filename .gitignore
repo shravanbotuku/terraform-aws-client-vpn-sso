@@ -61,3 +61,6 @@ evidence/raw/
 .DS_Store
 Thumbs.db
 .claude/
+
+# Module lock files are not committed: the roots that call the module pin the provider.
+terraform/modules/**/.terraform.lock.hcl
