@@ -8,8 +8,8 @@ and are not yet reproduced here.
 Check, in this order:
 
 1. **DNS.** Does the API name resolve to a private address while connected?
-   `Resolve-DnsName <api-host>` in PowerShell should return `10.x` addresses. If not, the endpoint has no DNS
-   server set. The module defaults to the VPC resolver (VPC base address + 2).
+   `Resolve-DnsName <api-host>` in PowerShell should return `10.x` addresses. If not, check
+   the endpoint's DNS server. The module defaults to the VPC resolver (VPC base address + 2).
 2. **Security group.** The cluster security group must allow TCP 443 from the endpoint's security group. In the
    lab this rule is created by `terraform/vpn`.
 3. **Authorization rule.** The endpoint must authorize the VPC range.

@@ -15,7 +15,9 @@ module "client_vpn" {
     for name, audience in var.audiences : name => {
       client_cidr              = audience.client_cidr
       split_tunnel             = audience.split_tunnel
+      session_timeout_hours    = audience.session_timeout_hours
       destinations             = audience.destinations
+      dns_servers              = audience.dns_servers
       saml_group_id            = audience.saml_group_id
       egress                   = audience.egress
       saml_provider_arn        = data.aws_iam_saml_provider.client[name].arn

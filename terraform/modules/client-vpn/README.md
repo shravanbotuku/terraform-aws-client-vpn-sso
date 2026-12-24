@@ -31,8 +31,8 @@ module "client_vpn" {
 
 ### Two audiences
 
-Each one gets its own endpoint and security group. Here `platform` also reaches a second network, and only members of
-one identity provider group may use `developers`:
+Each one gets its own endpoint and security group. Here `platform` also reaches a second network, and the
+networks of `developers` are open to one identity provider group only:
 
 ```hcl
   audiences = {
@@ -60,7 +60,7 @@ one identity provider group may use `developers`:
 | `split_tunnel` | `true` | `true` sends only VPN networks through the tunnel. `false` sends everything. |
 | `session_timeout_hours` | `8` | 8, 10, 12 or 24. Users sign in again after this. |
 | `destinations` | `[]` | Extra networks to reach, such as a peered VPC. The VPC itself is always included. |
-| `saml_group_id` | `null` | Only this IdP group may connect. `null` allows every signed-in user. |
+| `saml_group_id` | `null` | Only this IdP group can reach the audience's networks. `null` allows every signed-in user. Who can sign in is decided by the app assignment in the IdP. |
 | `dns_servers` | VPC resolver | DNS servers for clients. The default resolves private DNS names in the VPC. |
 | `egress` | 443/tcp, 53/tcp, 53/udp | Ports the endpoint's security group may send to. Add a port (for example 5432/tcp for PostgreSQL) to reach more than the cluster API. |
 

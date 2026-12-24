@@ -6,7 +6,7 @@ Applied once per AWS account, by hand, before anything else. It creates what the
 |---|---|
 | S3 bucket `client-vpn-<env>-tfstate-<account-id>` | State of every root, as `<env>/<root>.tfstate`, and plans that wait for approval, deleted after a day. Versioned, encrypted, HTTPS only, never public, protected from `terraform destroy`. Locking uses a `.tflock` file in the same bucket (no DynamoDB). |
 | GitHub OIDC provider | Looked up, not created: an account can have only one, and the lab account already has it. |
-| Role `client-vpn-<env>-github-plan` | Plans, on pull requests and before each apply. Reads only what the `identity` and `vpn` roots look up. It writes only the lock file and the saved plan. Only pull requests in this repository and runs on `main` can use it. |
+| Role `client-vpn-<env>-github-plan` | Plans, on pull requests and before each apply. Reads only what the `identity` and `vpn` roots look up. It writes only the saved plan. Only pull requests in this repository and runs on `main` can use it. |
 | Role `client-vpn-<env>-github-apply` | Apply `identity`, apply and destroy `vpn`. An exact list of actions, on VPN endpoints and security groups with this project's tags, plus one rule on the cluster's security group. No rights on IAM roles, so it cannot change its own, and it cannot delete logs or SAML providers. Only jobs in the GitHub environment `<env>`, which allows only `main`. |
 
 Cost: about $0 (a few KB in S3; IAM is free). No budget is created here: the account already has the $25 budget.

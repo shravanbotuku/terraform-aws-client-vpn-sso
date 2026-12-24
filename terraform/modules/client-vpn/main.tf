@@ -114,8 +114,7 @@ resource "aws_ec2_client_vpn_endpoint" "audience" {
   disconnect_on_session_timeout = true
   self_service_portal           = each.value.portal_saml_provider_arn == null ? "disabled" : "enabled"
 
-  # The VPC resolver (VPC base address + 2) is needed for private DNS names,
-  # like a private EKS endpoint, to resolve over the VPN.
+  # The VPC resolver (VPC base address + 2) answers names in private hosted zones.
   dns_servers = coalesce(each.value.dns_servers, [cidrhost(local.vpc_cidr, 2)])
 
   authentication_options {
@@ -151,8 +150,8 @@ resource "aws_ec2_client_vpn_authorization_rule" "audience_network" {
   client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.audience[each.value.audience].id
   target_network_cidr    = each.value.cidr
 
-  # Either one group is allowed, or every signed-in user. AWS takes only one
-  # of these two settings, so the other is left null.
+  # Limits who can reach the network, not who can sign in. Either one group is allowed, or every
+  # signed-in user. AWS takes only one of these two settings, so the other is left null.
   access_group_id      = var.audiences[each.value.audience].saml_group_id
   authorize_all_groups = var.audiences[each.value.audience].saml_group_id == null ? true : null
 

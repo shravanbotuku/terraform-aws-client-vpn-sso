@@ -46,8 +46,8 @@ group and log group, so the target can allow one audience and not another.
 
 ### 6. Associate with the target VPC, not a hub VPC
 
-A private EKS API name resolves only inside its own VPC. Through a hub VPC with peering the tunnel connects, but the
-name does not resolve.
+Clients reach the target directly, and the VPC's own resolver answers its private names. A hub VPC would add peering,
+routes and DNS sharing between VPCs, which is not worth it for one VPC.
 
 **Trade-off:** one VPC per endpoint. Reaching other networks needs extra `destinations`.
 
