@@ -15,8 +15,8 @@ providers made by `terraform/identity`. Nothing is written down that contains th
 ## Day routine
 
 1. The platform network and cluster are applied first (the other repository).
-2. Apply this root: workflow `terraform-apply`, environment `dev`, root `vpn`.
+2. Apply this root: workflow `terraform-apply`, action `apply`, root `vpn`. Read the plan in the run summary, then approve it.
 3. `AWS_PROFILE=lab-admin scripts/get-client-config.sh client-vpn-dev platform`, import the file in the AWS VPN Client.
 4. Connect (browser sign-in with MFA), then `aws eks update-kubeconfig --name platform-dev` and `kubectl get nodes`.
-5. At the end: workflow `terraform-destroy`, root `vpn`, **before** the platform is destroyed. Destroy any stack whose security group rule refers to the VPN group (for example a database) first, or AWS refuses to delete the group.
+5. At the end: workflow `terraform-apply`, action `destroy`, root `vpn`, **before** the platform is destroyed. Destroy any stack whose security group rule refers to the VPN group (for example a database) first, or AWS refuses to delete the group.
 6. `AWS_PROFILE=lab-admin scripts/teardown-check.sh client-vpn-dev platform-dev` must print only `clean`.

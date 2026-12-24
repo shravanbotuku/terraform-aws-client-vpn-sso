@@ -11,6 +11,9 @@ locals {
   # State of the two roots that CI runs. The bootstrap state is left out: only a person touches it.
   ci_state_arns = [for root in ["identity", "vpn"] : "${aws_s3_bucket.state.arn}/${var.environment}/${root}.tfstate"]
   ci_lock_arns  = [for state_arn in local.ci_state_arns : "${state_arn}.tflock"]
+
+  # Plans that wait for approval. The plan role writes them and the apply role reads them.
+  ci_plans_arn = "${aws_s3_bucket.state.arn}/plans/${var.environment}/*"
 }
 
 # --- What both roles may read ---
@@ -88,7 +91,7 @@ data "aws_iam_policy_document" "terraform_read" {
   }
 }
 
-# --- Plan role: read-only, for pull requests ---
+# --- Plan role: changes nothing in the account, for pull requests and for the plan before an apply ---
 
 data "aws_iam_policy_document" "plan_trust" {
   statement {
@@ -105,18 +108,21 @@ data "aws_iam_policy_document" "plan_trust" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Only pull requests in this repository. Pull requests from forks get no token.
+    # Only pull requests in this repository, and runs on main. Pull requests from forks get no token.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:pull_request"]
+      values = [
+        "repo:${var.github_repository}:pull_request",
+        "repo:${var.github_repository}:ref:refs/heads/main",
+      ]
     }
 
-    # The ref of a pull request run is always refs/pull/<number>/merge, never a branch.
+    # The ref of a pull request run is always refs/pull/<number>/merge. No branch other than main can log in.
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:ref"
-      values   = ["refs/pull/*/merge"]
+      values   = ["refs/pull/*/merge", "refs/heads/main"]
     }
   }
 }
@@ -128,10 +134,21 @@ resource "aws_iam_role" "plan" {
 }
 
 # Not the AWS managed ReadOnlyAccess policy: that one can read the data of every service in the account.
+data "aws_iam_policy_document" "plan" {
+  source_policy_documents = [data.aws_iam_policy_document.terraform_read.json]
+
+  # It can save a plan but not read one back.
+  statement {
+    sid       = "SavePlan"
+    actions   = ["s3:PutObject"]
+    resources = [local.ci_plans_arn]
+  }
+}
+
 resource "aws_iam_role_policy" "plan" {
   name   = "vpn-plan"
   role   = aws_iam_role.plan.id
-  policy = data.aws_iam_policy_document.terraform_read.json
+  policy = data.aws_iam_policy_document.plan.json
 }
 
 # --- Apply role: changes the account, only from main through the apply workflow ---
@@ -152,8 +169,7 @@ data "aws_iam_policy_document" "apply_trust" {
     }
 
     # Only jobs in the GitHub environment named after this environment.
-    # That environment allows only the main branch. It has no reviewer: the pull
-    # request review is the approval, and its plan is posted on the pull request.
+    # That environment allows only the main branch, and a job in it waits until a reviewer approves.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
@@ -321,6 +337,12 @@ data "aws_iam_policy_document" "apply" {
       variable = "iam:AWSServiceName"
       values   = ["clientvpn.amazonaws.com"]
     }
+  }
+
+  statement {
+    sid       = "ReadSavedPlan"
+    actions   = ["s3:GetObject"]
+    resources = [local.ci_plans_arn]
   }
 
   statement {

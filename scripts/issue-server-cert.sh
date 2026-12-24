@@ -8,7 +8,7 @@
 #
 # A new CA is made each time and signs only this one certificate. The CA key
 # is deleted straight after, so nothing else can ever be signed by it.
-# Run it again to renew. See docs/runbooks/server-certificate.md.
+# Run it again to renew. See docs/server-certificate.md.
 
 set -euo pipefail
 export MSYS_NO_PATHCONV=1 # stop Git Bash rewriting "/CN=..." as a path

@@ -49,13 +49,14 @@ All inputs, and a sample with two groups, are in the [module README](terraform/m
 
 1. A VPC with private subnets, and the resource to reach (for example a private EKS cluster).
 2. A server certificate in ACM. `scripts/issue-server-cert.sh` makes one, see
-   [docs/runbooks/server-certificate.md](docs/runbooks/server-certificate.md).
+   [docs/server-certificate.md](docs/server-certificate.md).
 3. A SAML app in your identity provider and an IAM SAML provider made from its metadata. The steps for IAM
-   Identity Center are in [docs/idp/identity-center.md](docs/idp/identity-center.md).
+   Identity Center are in [docs/identity-center.md](docs/identity-center.md).
 
 ## This repository's lab
 
-The `terraform/` roots show a full setup. They are applied from GitHub Actions in this order:
+The `terraform/` roots show a full setup, applied in this order. `bootstrap` is applied by hand, the others with the
+`terraform-apply` workflow, which waits for approval of the plan:
 
 | Root | What it does | Kept between uses |
 |---|---|---|
@@ -86,7 +87,7 @@ If something doesn't work, start with [docs/troubleshooting.md](docs/troubleshoo
 ## More
 
 - [Architecture and results](docs/architecture.md)
-- [Decisions (ADRs)](docs/adr)
+- [Decisions and trade-offs](docs/decisions.md)
 - [Security policy](SECURITY.md)
 
 ## License

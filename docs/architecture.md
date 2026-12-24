@@ -42,7 +42,7 @@ terraform/
   bootstrap/            state bucket and CI roles, applied once by hand
   identity/             SAML providers and connection log groups, kept between lab days
   vpn/                  the lab's endpoints, created and destroyed each day
-docs/                   this file, ADRs, IdP guide, runbooks, troubleshooting
+docs/                   this file, decisions, sign-in setup, server certificate, troubleshooting
 scripts/                certificate, client config, expiry and teardown checks
 ```
 
@@ -97,7 +97,7 @@ The ports are set per audience with `egress` (default 443/tcp, 53/tcp and 53/udp
   name. No private key reaches Git or the Terraform state.
 - Each audience needs a SAML app in the IdP. Its metadata is stored in SSM, and `terraform/identity` makes an IAM
   SAML provider from it. Identity Center can only create these apps in the console:
-  see [idp/identity-center.md](idp/identity-center.md).
+  see [identity-center.md](identity-center.md).
 - `scripts/check-expiry.sh` warns 30 days before the server certificate or an IdP signing certificate expires.
 
 ### Logging
@@ -127,7 +127,7 @@ Client CIDRs must not overlap the platform VPCs (10.0.0.0/16 to 10.2.0.0/16).
 2. `terraform/vpn` is applied with the `terraform-apply` workflow.
 3. `scripts/get-client-config.sh` downloads the `.ovpn` file. The endpoint address changes each time.
 4. Work.
-5. `terraform/vpn` is destroyed with the `terraform-destroy` workflow, **before** the platform. The endpoint's
+5. `terraform/vpn` is destroyed with the same workflow, action `destroy`, **before** the platform. The endpoint's
    network interface sits in a platform subnet and would block the platform's destroy.
 6. `scripts/teardown-check.sh` confirms nothing is left.
 
@@ -136,8 +136,12 @@ The certificate and `terraform/identity` stay between days.
 ### State and CI
 
 - This repository has its own state bucket and plan and apply roles, made by `terraform/bootstrap`.
-- Plans run on pull requests and are posted as a comment, with the account ID masked.
-- Apply and destroy run from `main` by hand (`workflow_dispatch`).
+- Three workflows: `ci` checks the code, `terraform-plan` posts plans on pull requests, and `terraform-apply` applies
+  or destroys one root.
+- The account ID is masked in logs and comments. While the platform is off there is no cluster to plan against, so the
+  `vpn` plan says it was skipped.
+- `terraform-apply` is started by hand on `main`. It makes a plan with the plan role, waits for approval, and applies
+  that same saved plan with the apply role.
 - Role ARNs and bucket names are GitHub secrets.
 
 ## 6. Cost (us-east-1, list prices checked 2026-12-20)
@@ -178,22 +182,9 @@ Not yet measured: destroy time, cost of a lab day from Cost Explorer, a connecti
 - **Second audience not tested.** The module supports several audiences and its tests cover it, but a second
   endpoint has not been applied in the lab.
 
-## 8. ADRs
+## 8. Decisions
 
-See [adr/](adr/). Short summary:
-
-1. Client VPN with SAML sign-in, over mutual TLS client certificates.
-2. MFA at the IdP, not in AWS.
-3. One endpoint per audience, over one shared endpoint.
-4. Associate with the target VPC directly, over a hub VPC.
-5. Split tunnel by default.
-6. Authorization rules from the same network list as routes; no VPC route.
-7. Targets allow the VPN security group, not the client CIDR.
-8. SAML metadata in SSM, not in Git.
-9. Server certificate from a one-time private CA.
-10. A kept identity stack and a daily VPN stack.
-11. Own module of plain resources, used by Git source.
-12. Own state bucket and CI roles.
+The reasons behind the design, with the trade-off of each choice, are in [decisions.md](decisions.md).
 
 ## 9. Limits
 

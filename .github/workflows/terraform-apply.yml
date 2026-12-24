@@ -1,47 +1,123 @@
 name: terraform-apply
+run-name: ${{ inputs.action }} ${{ inputs.root }} (dev)
 
-# Runs only when someone presses "Run workflow" on main and picks an environment and a root.
-# It makes a plan, prints it in the run summary, and applies that same saved plan.
-# There is no approval step: the pull request that changed the code was already reviewed,
-# and its plan was posted on it. The job runs in the GitHub environment of the same
-# name, which holds the apply role and the state bucket, and allows only main.
+# Applies or destroys one root. Runs only when someone presses "Run workflow" on main.
+#   1. The plan job makes a plan with the plan role and shows it in the run summary.
+#   2. The run waits until a reviewer of the GitHub environment "dev" approves it.
+#   3. The apply job applies exactly that plan with the apply role.
 on:
   workflow_dispatch:
     inputs:
-      environment:
-        description: "Environment"
+      action:
+        description: "What to do"
         required: true
         type: choice
-        options: [dev]
+        options: [apply, destroy]
       root:
-        description: "Terraform root to apply (apply in order: identity, vpn)"
+        description: "Terraform root (apply identity before vpn; only vpn can be destroyed)"
         required: true
         type: choice
         options: [identity, vpn]
 
-# Two runs at once would fight over the state; queue them instead.
-# terraform-destroy uses the same group.
+# Two runs at once would fight over the state. A run that waits for approval also holds the queue.
 concurrency:
-  group: terraform-state-${{ inputs.environment }}
+  group: terraform-state-dev
   cancel-in-progress: false
 
 permissions:
   contents: read
 
+env:
+  ACTION: ${{ inputs.action }}
+  ROOT: ${{ inputs.root }}
+  PLAN_KEY: plans/dev/${{ github.run_id }}.tfplan
+
 jobs:
-  apply:
+  plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 60 # Client VPN associations and routes are slow to create and delete
-    environment: ${{ inputs.environment }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for the token AWS checks
+    outputs:
+      checksum: ${{ steps.save.outputs.checksum }}
     env:
-      ENVIRONMENT: ${{ inputs.environment }}
-      ROOT: ${{ inputs.root }}
-      # Secrets in the GitHub environment (they contain the account ID; Actions masks secrets).
-      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      # A secret, because the name contains the account ID.
+      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET_DEV }}
+    defaults:
+      run:
+        working-directory: terraform/${{ inputs.root }}
+    steps:
+      # identity keeps the logs and the sign-in setup, and the apply role may not delete those.
+      - name: Refuse to destroy identity
+        if: inputs.action == 'destroy' && inputs.root != 'vpn'
+        working-directory: ${{ github.workspace }}
+        run: |
+          echo "Only the vpn root can be destroyed here." >&2
+          exit 1
+
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.0
+          terraform_wrapper: false # plain output, so we can save it to a file
+
+      - name: Log in to AWS (plan role)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN_DEV }}
+          aws-region: us-east-1 # keep equal to region in params/dev
+          mask-aws-account-id: true # the repo is public: hide the account ID in the logs
+
+      - name: Terraform init
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=dev/${ROOT}.tfstate"
+
+      - name: Terraform plan
+        run: |
+          options=()
+          if [ "${ACTION}" = destroy ]; then options+=(-destroy); fi
+          terraform plan -input=false -no-color "${options[@]}" -var-file=params/dev/terraform.tfvars -out=tfplan
+
+      - name: Show the plan in the run summary
+        run: |
+          terraform show -no-color tfplan > plan.txt
+          # Log masking does not cover the run summary, so replace the account ID here.
+          account_id="$(aws sts get-caller-identity --query Account --output text)"
+          {
+            echo "### Plan to approve: ${ACTION} ${ROOT} (dev)"
+            echo '```text'
+            sed "s/${account_id}/<account-id>/g" plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # A plan can hold values from the state, and anyone can download the artifacts of a public repository.
+      # So it goes to the private state bucket, which deletes it after a day.
+      - name: Save the plan
+        id: save
+        run: |
+          aws s3 cp tfplan "s3://${TF_STATE_BUCKET}/${PLAN_KEY}" --only-show-errors
+          echo "checksum=$(sha256sum tfplan | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+  apply:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # Client VPN associations are slow to create and delete
+    environment: dev # waits here for approval; also holds the apply role and allows only main
     permissions:
       contents: read
       id-token: write
+    env:
+      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      CHECKSUM: ${{ needs.plan.outputs.checksum }}
     defaults:
       run:
         working-directory: terraform/${{ inputs.root }}
@@ -50,23 +126,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Check that the root has code
-        run: |
-          if ! ls ./*.tf >/dev/null 2>&1; then
-            echo "terraform/${ROOT} has no Terraform code yet." >&2
-            exit 1
-          fi
-
-      - name: Check that the environment is set up
-        env:
-          APPLY_ROLE: ${{ secrets.AWS_APPLY_ROLE_ARN }}
-        run: |
-          if [ -z "${APPLY_ROLE}" ] || [ -z "${TF_STATE_BUCKET}" ]; then
-            echo "The GitHub environment ${ENVIRONMENT} has no AWS_APPLY_ROLE_ARN or TF_STATE_BUCKET secret." >&2
-            echo "Apply terraform/bootstrap in its account and set them (see terraform/bootstrap/README.md)." >&2
-            exit 1
-          fi
 
       - name: Install Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -78,34 +137,23 @@ jobs:
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
-          aws-region: us-east-1 # keep equal to region in params/<env>
-          mask-aws-account-id: true # the repo is public: hide the account ID in the logs
+          aws-region: us-east-1 # keep equal to region in params/dev
+          mask-aws-account-id: true
           role-duration-seconds: 7200
 
       - name: Terraform init
         run: |
           terraform init -input=false \
             -backend-config="bucket=${TF_STATE_BUCKET}" \
-            -backend-config="key=${ENVIRONMENT}/${ROOT}.tfstate"
+            -backend-config="key=dev/${ROOT}.tfstate"
 
-      - name: Terraform plan
+      # The checksum comes from the plan job, not from the bucket, so a replaced file is noticed.
+      - name: Get the approved plan
         run: |
-          terraform plan -input=false -no-color \
-            -var-file="params/${ENVIRONMENT}/terraform.tfvars" -out=tfplan
-          terraform show -no-color tfplan > plan.txt
-          # Log masking does not cover the run summary, so replace it here.
-          account_id="$(aws sts get-caller-identity --query Account --output text)"
-          sed -i "s/${account_id}/<account-id>/g" plan.txt
+          aws s3 cp "s3://${TF_STATE_BUCKET}/${PLAN_KEY}" tfplan --only-show-errors
+          echo "${CHECKSUM}  tfplan" | sha256sum --check
 
-      - name: Show the plan in the run summary
-        run: |
-          {
-            echo "### Plan applied (${ROOT}, ${ENVIRONMENT})"
-            echo '```text'
-            cat plan.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # Terraform refuses a saved plan if the state changed since it was made.
+      # For a destroy the saved plan is a destroy plan, so the command is the same.
+      # Terraform refuses the plan if the state changed after it was made.
       - name: Terraform apply
         run: terraform apply -input=false tfplan
