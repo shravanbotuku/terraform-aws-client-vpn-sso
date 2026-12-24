@@ -22,7 +22,7 @@ terraform.rc
 # backend.tf only declares an empty S3 backend; bucket name is passed at init time.
 backend.hcl
 
-# .terraform.lock.hcl is NOT ignored for roots (terraform/*, examples/*): it pins provider versions and hashes.
+# .terraform.lock.hcl is NOT ignored for roots (terraform/*): it pins provider versions and hashes.
 
 # --- VPN client files ---
 # A downloaded client config names the day's endpoint and must never be committed.

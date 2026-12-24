@@ -3,6 +3,8 @@ region      = "us-east-1"
 project     = "client-vpn"
 environment = "dev"
 
+platform_name = "platform-dev" # same value as in terraform/vpn/params/dev
+
 noncurrent_version_days = 90 # three months of old state versions for rollback
 
 # As GitHub writes it in the token subject: owner@owner-id/repo@repo-id (the IDs are public).

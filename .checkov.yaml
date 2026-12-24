@@ -12,9 +12,9 @@ quiet: true
 compact: true
 
 skip-check:
-  # Apply role (terraform/bootstrap)
-  # Client VPN, security group and ACM actions cannot be limited to one resource, so they use "*" and a region condition.
-  # IAM, Lambda, logs and SSM are limited by name.
+  # CI roles (terraform/bootstrap)
+  # Only lookups use "*": Terraform finds networks, VPN endpoints and certificates by filter, not by ID.
+  # Every action that changes something is limited by name or by tag.
   - CKV_AWS_356
 
   # State bucket (terraform/bootstrap)

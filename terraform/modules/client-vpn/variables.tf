@@ -1,4 +1,4 @@
-variable "name" {
+variable "name_prefix" {
   description = "Prefix for all resource names, for example \"client-vpn-dev\"."
   type        = string
 }
@@ -88,8 +88,11 @@ variable "audiences" {
   }
 }
 
-variable "existing_log_group_names" {
-  description = "Log groups that already exist, by audience. The module creates a log group only for audiences not listed here. Use this to keep logs when the VPN is destroyed."
-  type        = map(string)
-  default     = {}
+variable "existing_log_destinations" {
+  description = "Log group and stream that already exist, by audience. The module creates both only for audiences not listed here. Use this to keep the logs when the VPN is destroyed: deleting a stream deletes its events."
+  type = map(object({
+    group  = string
+    stream = string
+  }))
+  default = {}
 }

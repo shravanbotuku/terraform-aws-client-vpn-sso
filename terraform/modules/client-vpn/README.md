@@ -15,7 +15,7 @@ Each audience gets:
 module "client_vpn" {
   source = "github.com/shravanbotuku/terraform-aws-client-vpn-sso//terraform/modules/client-vpn?ref=<tag>"
 
-  name                   = "client-vpn-dev"
+  name_prefix            = "client-vpn-dev"
   vpc_id                 = "vpc-..."
   subnet_ids             = ["subnet-..."]
   server_certificate_arn = "arn:aws:acm:..."
@@ -27,6 +27,27 @@ module "client_vpn" {
     }
   }
 }
+```
+
+### Two audiences
+
+Each one gets its own endpoint and security group. Here `platform` also reaches a second network, and only members of
+one identity provider group may use `developers`:
+
+```hcl
+  audiences = {
+    platform = {
+      client_cidr       = "10.100.0.0/22"
+      saml_provider_arn = "arn:aws:iam::...:saml-provider/platform"
+      destinations      = ["172.16.0.0/16"] # for example a peered VPC
+    }
+
+    developers = {
+      client_cidr       = "10.100.4.0/22"
+      saml_provider_arn = "arn:aws:iam::...:saml-provider/developers"
+      saml_group_id     = "<group id>"
+    }
+  }
 ```
 
 ## Audience fields

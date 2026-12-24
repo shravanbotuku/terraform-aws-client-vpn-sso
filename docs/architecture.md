@@ -42,9 +42,6 @@ terraform/
   bootstrap/            state bucket and CI roles, applied once by hand
   identity/             SAML providers and connection log groups, kept between lab days
   vpn/                  the lab's endpoints, created and destroyed each day
-examples/
-  minimal/              one audience, one subnet
-  multi-audience/       two audiences with different reach and groups
 docs/                   this file, ADRs, IdP guide, runbooks, troubleshooting
 scripts/                certificate, client config, expiry and teardown checks
 ```
@@ -106,8 +103,9 @@ The ports are set per audience with `egress` (default 443/tcp, 53/tcp and 53/udp
 ### Logging
 
 Each endpoint writes connection logs to a CloudWatch log group, kept 365 days by default, with an optional KMS key.
-By default the module creates the log group. In the lab the groups are created by `terraform/identity` and passed in
-(`existing_log_group_names`), so the logs are still there after the VPN is destroyed.
+By default the module creates the log group and its stream. In the lab both are created by `terraform/identity` and
+passed in (`existing_log_destinations`), so a destroy of the VPN leaves the logs alone. Keeping only the group is not
+enough: deleting a stream deletes its events.
 
 ## 5. The lab
 
@@ -175,7 +173,7 @@ Not yet measured: destroy time, cost of a lab day from Cost Explorer, a connecti
 ### Open findings
 
 - **Connection logs arrive late.** Events were delivered about 17 minutes after the session ended. Do not
-  rely on them for live monitoring. In the lab they are kept after destroy, because the log groups belong to
+  rely on them for live monitoring. In the lab they are kept after destroy, because the log groups and streams belong to
   `terraform/identity`.
 - **Second audience not tested.** The module supports several audiences and its tests cover it, but a second
   endpoint has not been applied in the lab.

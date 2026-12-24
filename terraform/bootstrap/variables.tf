@@ -20,6 +20,11 @@ variable "environment" {
   }
 }
 
+variable "platform_name" {
+  description = "Name of the VPC and EKS cluster the VPN connects to. The apply role may use only these."
+  type        = string
+}
+
 variable "noncurrent_version_days" {
   description = "Days to keep old versions of each state file."
   type        = number

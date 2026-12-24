@@ -29,7 +29,7 @@ Open items are listed in [docs/architecture.md](docs/architecture.md#7-results-m
 module "client_vpn" {
   source = "github.com/shravanbotuku/terraform-aws-client-vpn-sso//terraform/modules/client-vpn?ref=v0.1.0"
 
-  name                   = "client-vpn-dev"
+  name_prefix            = "client-vpn-dev"
   vpc_id                 = "vpc-..."
   subnet_ids             = ["subnet-..."]
   server_certificate_arn = "arn:aws:acm:..."
@@ -43,8 +43,7 @@ module "client_vpn" {
 }
 ```
 
-All inputs are in the [module README](terraform/modules/client-vpn/README.md). Runnable examples:
-[minimal](examples/minimal) and [multi-audience](examples/multi-audience).
+All inputs, and a sample with two groups, are in the [module README](terraform/modules/client-vpn/README.md).
 
 ## What you need first
 
