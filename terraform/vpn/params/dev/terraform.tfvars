@@ -22,4 +22,9 @@ audiences = {
       { protocol = "tcp", from_port = 5432, to_port = 5432 },
     ]
   }
+
+  # Can sign in and use the VPC's DNS, but no rule lets it into the cluster API.
+  developers = {
+    client_cidr = "10.100.4.0/22"
+  }
 }
