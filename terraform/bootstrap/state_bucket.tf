@@ -1,11 +1,11 @@
 data "aws_caller_identity" "current" {}
 
 locals {
-  name = "${var.project}-${var.environment}"
+  name_prefix = "${var.project}-${var.environment}"
 
   # Bucket names are global. The account ID makes the name unique and keeps the
   # ID out of Git, because it is looked up at run time.
-  state_bucket_name = "${local.name}-tfstate-${data.aws_caller_identity.current.account_id}"
+  state_bucket_name = "${local.name_prefix}-tfstate-${data.aws_caller_identity.current.account_id}"
 }
 
 # Holds the state of every other root: <env>/<root>.tfstate.

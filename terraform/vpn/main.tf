@@ -1,13 +1,15 @@
 module "client_vpn" {
   source = "../modules/client-vpn"
 
-  name                   = local.name
+  name_prefix            = local.name_prefix
   vpc_id                 = data.aws_vpc.platform.id
   subnet_ids             = [for subnet in data.aws_subnet.vpn : subnet.id]
   server_certificate_arn = data.aws_acm_certificate.server.arn
   banner_text            = "Authorized use only. Connections are logged."
 
-  existing_log_group_names = { for name, group in data.aws_cloudwatch_log_group.vpn : name => group.name }
+  existing_log_destinations = {
+    for name, group in data.aws_cloudwatch_log_group.vpn : name => { group = group.name, stream = "connections" }
+  }
 
   audiences = {
     for name, audience in var.audiences : name => {

@@ -5,7 +5,7 @@ output "server_certificate_arn" {
 
 output "saml_provider_arns" {
   description = "SAML provider ARNs, keyed <audience>-client or <audience>-portal."
-  value       = { for name, provider in aws_iam_saml_provider.this : name => provider.arn }
+  value       = { for name, provider in aws_iam_saml_provider.audience_app : name => provider.arn }
 }
 
 output "log_group_names" {

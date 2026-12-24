@@ -43,13 +43,21 @@ count="$(aws logs describe-log-groups --region "$region" \
   --query 'length(logGroups)' --output text | tr -d '\r')"
 check "VPN log groups" "$count"
 
-cluster_sg="$(aws eks describe-cluster --region "$region" --name "$cluster" \
-  --query 'cluster.resourcesVpcConfig.clusterSecurityGroupId' --output text | tr -d '\r')"
-# shellcheck disable=SC2016 # the backticks are JMESPath, not shell
-count="$(aws ec2 describe-security-group-rules --region "$region" \
-  --filters "Name=group-id,Values=${cluster_sg}" \
-  --query 'length(SecurityGroupRules[?Description && contains(Description, `Client VPN`)])' \
-  --output text | tr -d '\r')"
-check "VPN rules on the EKS cluster security group" "$count"
+# The cluster's security group goes away with the cluster, and the rules in it too. Any other
+# error, such as an expired login, must still stop the script.
+if cluster_sg="$(aws eks describe-cluster --region "$region" --name "$cluster" \
+  --query 'cluster.resourcesVpcConfig.clusterSecurityGroupId' --output text 2>&1 | tr -d '\r')"; then
+  # shellcheck disable=SC2016 # the backticks are JMESPath, not shell
+  count="$(aws ec2 describe-security-group-rules --region "$region" \
+    --filters "Name=group-id,Values=${cluster_sg}" \
+    --query 'length(SecurityGroupRules[?Description && contains(Description, `Client VPN`)])' \
+    --output text | tr -d '\r')"
+  check "VPN rules on the EKS cluster security group" "$count"
+elif [[ "$cluster_sg" == *ResourceNotFoundException* ]]; then
+  echo "clean  VPN rules on the EKS cluster security group (cluster $cluster does not exist)"
+else
+  echo "$cluster_sg" >&2
+  exit 1
+fi
 
 exit "$status"

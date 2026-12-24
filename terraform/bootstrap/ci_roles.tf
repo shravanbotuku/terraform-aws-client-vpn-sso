@@ -1,4 +1,92 @@
-# Two roles per environment, used by the plan and apply workflows of every root.
+# Two roles per environment, used by the plan and apply workflows of the identity and vpn roots.
+# The permissions are an exact list, taken from the calls that earlier runs made (CloudTrail) and
+# from the AWS service authorization reference. A new kind of resource needs its actions added here.
+
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+  ec2_arn    = "arn:aws:ec2:${var.region}:${local.account_id}"
+  logs_arn   = "arn:aws:logs:${var.region}:${local.account_id}:log-group:/${var.project}/${var.environment}/*"
+  saml_arn   = "arn:aws:iam::${local.account_id}:saml-provider/${local.name_prefix}-*"
+
+  # State of the two roots that CI runs. The bootstrap state is left out: only a person touches it.
+  ci_state_arns = [for root in ["identity", "vpn"] : "${aws_s3_bucket.state.arn}/${var.environment}/${root}.tfstate"]
+  ci_lock_arns  = [for state_arn in local.ci_state_arns : "${state_arn}.tflock"]
+}
+
+# --- What both roles may read ---
+
+data "aws_iam_policy_document" "terraform_read" {
+  # Lookups that AWS offers for the whole account only, or that Terraform makes by filter.
+  statement {
+    sid = "LookUpNetworkAndVpn"
+    actions = [
+      "ec2:DescribeClientVpnAuthorizationRules",
+      "ec2:DescribeClientVpnEndpoints",
+      "ec2:DescribeClientVpnTargetNetworks",
+      "ec2:DescribeNetworkInterfaces",
+      "ec2:DescribeRouteTables",
+      "ec2:DescribeSecurityGroupRules",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeVpcAttribute",
+      "ec2:DescribeVpcs",
+      "acm:ListCertificates",
+      "logs:DescribeLogGroups",
+    ]
+    resources = ["*"]
+  }
+
+  # The public part of the server certificate. The private key cannot be read with these.
+  statement {
+    sid       = "ReadServerCertificate"
+    actions   = ["acm:DescribeCertificate", "acm:GetCertificate", "acm:ListTagsForCertificate"]
+    resources = ["arn:aws:acm:${var.region}:${local.account_id}:certificate/*"]
+  }
+
+  statement {
+    sid       = "ReadLogGroups"
+    actions   = ["logs:DescribeLogStreams", "logs:ListTagsForResource"]
+    resources = [local.logs_arn]
+  }
+
+  statement {
+    sid       = "ReadSamlProviders"
+    actions   = ["iam:GetSAMLProvider"]
+    resources = [local.saml_arn]
+  }
+
+  # SAML metadata of each identity provider app. Never kept in Git.
+  statement {
+    sid       = "ReadSamlMetadata"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.region}:${local.account_id}:parameter/${var.project}/saml/*"]
+  }
+
+  statement {
+    sid       = "ReadPlatformCluster"
+    actions   = ["eks:DescribeCluster"]
+    resources = ["arn:aws:eks:${var.region}:${local.account_id}:cluster/${var.platform_name}"]
+  }
+
+  statement {
+    sid       = "ListStateBucket"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.state.arn]
+  }
+
+  statement {
+    sid       = "ReadState"
+    actions   = ["s3:GetObject"]
+    resources = local.ci_state_arns
+  }
+
+  # The lock is a small .tflock file next to the state.
+  statement {
+    sid       = "LockState"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = local.ci_lock_arns
+  }
+}
 
 # --- Plan role: read-only, for pull requests ---
 
@@ -23,34 +111,27 @@ data "aws_iam_policy_document" "plan_trust" {
       variable = "token.actions.githubusercontent.com:sub"
       values   = ["repo:${var.github_repository}:pull_request"]
     }
+
+    # The ref of a pull request run is always refs/pull/<number>/merge, never a branch.
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:ref"
+      values   = ["refs/pull/*/merge"]
+    }
   }
 }
 
 resource "aws_iam_role" "plan" {
-  name                 = "${local.name}-github-plan"
+  name                 = "${local.name_prefix}-github-plan"
   assume_role_policy   = data.aws_iam_policy_document.plan_trust.json
   max_session_duration = 3600
 }
 
-resource "aws_iam_role_policy_attachment" "plan_read_only" {
-  role       = aws_iam_role.plan.name
-  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-}
-
-# A plan takes the state lock, which is a small .tflock file next to the state.
-# This is the only write the plan role can do.
-data "aws_iam_policy_document" "plan_state_lock" {
-  statement {
-    sid       = "WriteStateLockFiles"
-    actions   = ["s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.state.arn}/*.tflock"]
-  }
-}
-
-resource "aws_iam_role_policy" "plan_state_lock" {
-  name   = "state-lock"
+# Not the AWS managed ReadOnlyAccess policy: that one can read the data of every service in the account.
+resource "aws_iam_role_policy" "plan" {
+  name   = "vpn-plan"
   role   = aws_iam_role.plan.id
-  policy = data.aws_iam_policy_document.plan_state_lock.json
+  policy = data.aws_iam_policy_document.terraform_read.json
 }
 
 # --- Apply role: changes the account, only from main through the apply workflow ---
@@ -78,113 +159,174 @@ data "aws_iam_policy_document" "apply_trust" {
       variable = "token.actions.githubusercontent.com:sub"
       values   = ["repo:${var.github_repository}:environment:${var.environment}"]
     }
+
+    # The GitHub environment allows only main. AWS checks it too, so a changed GitHub setting is not enough.
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:ref"
+      values   = ["refs/heads/main"]
+    }
   }
 }
 
 resource "aws_iam_role" "apply" {
-  name                 = "${local.name}-github-apply"
+  name                 = "${local.name_prefix}-github-apply"
   assume_role_policy   = data.aws_iam_policy_document.apply_trust.json
   max_session_duration = 7200 # creating or deleting a Client VPN route or association can take many minutes
 }
 
-# Not AdministratorAccess: this module only needs Client VPN and the few services around it,
-# so the apply role gets those and nothing else. Client VPN actions cannot be limited to one
-# resource, so EC2 is limited to the region instead; IAM, Lambda, logs and SSM are limited by name.
+# What the apply role may change, on top of what it may read.
+# - It works only on VPN endpoints and security groups that carry this project's tags.
+# - It has no rights on IAM roles, so it cannot change its own policies or trust.
+# - It cannot delete logs or SAML providers. Those outlive the VPN, and a person removes them.
 data "aws_iam_policy_document" "apply" {
+  source_policy_documents = [data.aws_iam_policy_document.terraform_read.json]
+
+  # A new endpoint or group must get this project's tags, so the rules below apply to it.
   statement {
-    sid       = "Ec2ClientVpnAndSecurityGroups"
-    actions   = ["ec2:*"]
-    resources = ["*"]
+    sid       = "CreateTaggedVpnResources"
+    actions   = ["ec2:CreateClientVpnEndpoint", "ec2:CreateSecurityGroup"]
+    resources = ["${local.ec2_arn}:client-vpn-endpoint/*", "${local.ec2_arn}:security-group/*"]
 
     condition {
       test     = "StringEquals"
-      variable = "aws:RequestedRegion"
-      values   = [var.region]
+      variable = "aws:RequestTag/Project"
+      values   = [var.project]
     }
-  }
-
-  statement {
-    sid       = "ServerCertificates"
-    actions   = ["acm:*"]
-    resources = ["*"]
 
     condition {
       test     = "StringEquals"
-      variable = "aws:RequestedRegion"
-      values   = [var.region]
+      variable = "aws:RequestTag/Environment"
+      values   = [var.environment]
     }
   }
 
+  # Creating or changing an endpoint also needs the right to use its security group.
   statement {
-    sid       = "LogGroupsOfTheVpn"
-    actions   = ["logs:*"]
-    resources = ["arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/${var.project}/*"]
-  }
-
-  statement {
-    sid       = "ListLogGroups"
-    actions   = ["logs:DescribeLogGroups", "logs:ListTagsForResource"]
-    resources = ["*"]
-  }
-
-  # The optional client connect handler. AWS requires the function name to start with AWSClientVPN-.
-  statement {
-    sid       = "ConnectHandlerFunction"
-    actions   = ["lambda:*"]
-    resources = ["arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:AWSClientVPN-*"]
-  }
-
-  statement {
-    sid = "RolesAndSamlProvidersOfTheVpn"
+    sid = "ManageOwnVpnResources"
     actions = [
-      "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole", "iam:TagRole", "iam:UntagRole",
-      "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
-      "iam:UpdateAssumeRolePolicy", "iam:PassRole",
-      "iam:CreateSAMLProvider", "iam:DeleteSAMLProvider", "iam:UpdateSAMLProvider",
-      "iam:TagSAMLProvider", "iam:UntagSAMLProvider",
+      "ec2:CreateClientVpnEndpoint",
+      "ec2:ModifyClientVpnEndpoint",
+      "ec2:DeleteClientVpnEndpoint",
+      "ec2:AssociateClientVpnTargetNetwork",
+      "ec2:DisassociateClientVpnTargetNetwork",
+      "ec2:AuthorizeClientVpnIngress",
+      "ec2:RevokeClientVpnIngress",
+      "ec2:DeleteSecurityGroup",
+      "ec2:AuthorizeSecurityGroupEgress",
+      "ec2:RevokeSecurityGroupEgress",
+      "ec2:ModifySecurityGroupRules",
     ]
-    resources = [
-      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.project}-*",
-      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/AWSClientVPN-*",
-      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:saml-provider/${var.project}-*",
-    ]
+    resources = ["${local.ec2_arn}:client-vpn-endpoint/*", "${local.ec2_arn}:security-group/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = [var.project]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Environment"
+      values   = [var.environment]
+    }
+  }
+
+  # A rule is a resource of its own. The group it belongs to must still be allowed, above or below.
+  statement {
+    sid       = "UseSecurityGroupRules"
+    actions   = ["ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress", "ec2:ModifySecurityGroupRules"]
+    resources = ["${local.ec2_arn}:security-group-rule/*"]
   }
 
   statement {
-    sid       = "ReadIamAndEks"
-    actions   = ["iam:Get*", "iam:List*", "eks:DescribeCluster", "eks:ListClusters", "sso:ListInstances", "identitystore:Describe*", "identitystore:List*"]
-    resources = ["*"]
+    sid       = "UsePlatformVpc"
+    actions   = ["ec2:CreateClientVpnEndpoint", "ec2:ModifyClientVpnEndpoint", "ec2:CreateSecurityGroup"]
+    resources = ["${local.ec2_arn}:vpc/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Name"
+      values   = [var.platform_name]
+    }
   }
 
   statement {
-    sid       = "ClientVpnServiceLinkedRole"
-    actions   = ["iam:CreateServiceLinkedRole"]
-    resources = ["*"]
+    sid       = "UsePlatformPrivateSubnets"
+    actions   = ["ec2:AssociateClientVpnTargetNetwork"]
+    resources = ["${local.ec2_arn}:subnet/*"]
 
     condition {
       test     = "StringLike"
+      variable = "aws:ResourceTag/Name"
+      values   = ["${var.platform_name}-private-*"]
+    }
+  }
+
+  # The rule that lets the VPN reach the private EKS API. EKS puts this tag on the cluster's security group.
+  statement {
+    sid       = "OpenEksApiToVpn"
+    actions   = ["ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress"]
+    resources = ["${local.ec2_arn}:security-group/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/kubernetes.io/cluster/${var.platform_name}"
+      values   = ["owned"]
+    }
+  }
+
+  # Tags can be set only while creating something, so an existing resource cannot be tagged as ours.
+  statement {
+    sid     = "TagOnCreate"
+    actions = ["ec2:CreateTags"]
+    resources = [
+      "${local.ec2_arn}:client-vpn-endpoint/*",
+      "${local.ec2_arn}:security-group/*",
+      "${local.ec2_arn}:security-group-rule/*",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:CreateAction"
+      values = [
+        "CreateClientVpnEndpoint",
+        "CreateSecurityGroup",
+        "AuthorizeSecurityGroupEgress",
+        "AuthorizeSecurityGroupIngress",
+      ]
+    }
+  }
+
+  statement {
+    sid       = "CreateLogGroups"
+    actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutRetentionPolicy", "logs:TagResource"]
+    resources = [local.logs_arn]
+  }
+
+  statement {
+    sid       = "SetUpSamlProviders"
+    actions   = ["iam:CreateSAMLProvider", "iam:UpdateSAMLProvider", "iam:TagSAMLProvider"]
+    resources = [local.saml_arn]
+  }
+
+  # AWS makes this role itself, the first time an account creates a Client VPN endpoint.
+  statement {
+    sid       = "ClientVpnServiceLinkedRole"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["arn:aws:iam::${local.account_id}:role/aws-service-role/clientvpn.amazonaws.com/*"]
+
+    condition {
+      test     = "StringEquals"
       variable = "iam:AWSServiceName"
       values   = ["clientvpn.amazonaws.com"]
     }
   }
 
-  # SAML metadata of each identity provider app, read at apply time. Never kept in Git.
   statement {
-    sid       = "SamlMetadataParameters"
-    actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath", "ssm:DescribeParameters"]
-    resources = ["arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project}/*"]
-  }
-
-  statement {
-    sid       = "TerraformStateObjects"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.state.arn}/*"]
-  }
-
-  statement {
-    sid       = "TerraformStateBucket"
-    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
-    resources = [aws_s3_bucket.state.arn]
+    sid       = "WriteState"
+    actions   = ["s3:PutObject"]
+    resources = local.ci_state_arns
   }
 }
 

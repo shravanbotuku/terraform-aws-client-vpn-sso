@@ -56,7 +56,13 @@ Text output can end with a carriage return, so a comparison such as `= "None"` f
 Connection logs can arrive late. On 2026-12-20 the log stream was created about 17 minutes after the session
 ended, and until then the group was empty. Wait 20 minutes before assuming logging is broken. Check that the
 endpoint shows `ConnectionLogOptions.Enabled = true`. If the module created the log group, it is deleted with the
-VPN. Pass `existing_log_group_names` to keep the logs after a destroy.
+VPN. Pass `existing_log_destinations` to keep the logs after a destroy.
+
+## `AccessDenied` or `UnauthorizedOperation` in a plan or apply workflow
+
+The CI roles have an exact list of permissions (`terraform/bootstrap/ci_roles.tf`). The error names the action that
+is missing. Add it there with the narrowest resource and condition, and apply `bootstrap` by hand. For example, an
+audience with extra `destinations` needs the `ec2:*ClientVpnRoute` actions, which this lab does not use.
 
 ## Slow apply (seen)
 
@@ -67,7 +73,14 @@ The subnet association took 6 min 34 s in the lab run, and routes and rules can 
 
 Error: `InvalidParameterValue: Cloudwatch log stream cvpn-endpoint-... not found`. If AWS creates the log stream
 itself, the provider keeps sending the old stream name when the log group changes, and AWS cannot find it in the
-new group. The module now creates the stream (`connections`) itself, so the group can be changed in place.
+new group. The stream (`connections`) is now created by Terraform, so the group can be changed in place.
+
+## `ResourceAlreadyExistsException` for the log stream on apply (seen)
+
+On 2026-12-23 the `vpn` apply failed because the stream `connections` was already there. The stream belonged to the
+`vpn` root then. AWS delivered a last event after the destroy and made the stream again, outside the Terraform state.
+It happened again the same evening: destroyed at 20:36 UTC, back at 20:59 UTC. Each destroy had also deleted the
+earlier events. The stream now belongs to `terraform/identity`, which is not destroyed with the VPN.
 
 ## A port works inside the VPC but not through the VPN
 

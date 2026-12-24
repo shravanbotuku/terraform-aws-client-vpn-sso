@@ -1,15 +1,24 @@
-data "aws_vpc" "this" {
+data "aws_vpc" "target" {
   id = var.vpc_id
 }
 
 locals {
-  vpc_cidr = data.aws_vpc.this.cidr_block
+  vpc_cidr = data.aws_vpc.target.cidr_block
 
-  # Use an existing log group when one is given, otherwise the one this module creates.
-  log_group_names = {
-    for name in keys(var.audiences) :
-    name => try(var.existing_log_group_names[name], aws_cloudwatch_log_group.this[name].name)
-  }
+  # Audiences without an existing log destination. The module creates a log group and a stream for these only.
+  audiences_with_own_logs = toset([
+    for name in keys(var.audiences) : name if !contains(keys(var.existing_log_destinations), name)
+  ])
+
+  log_destinations = merge(
+    var.existing_log_destinations,
+    {
+      for name in local.audiences_with_own_logs : name => {
+        group  = aws_cloudwatch_log_group.connections[name].name
+        stream = aws_cloudwatch_log_stream.connections[name].name
+      }
+    },
+  )
 
   # The networks each audience can reach. The VPC is always one of them.
   networks = {
@@ -51,39 +60,39 @@ locals {
   ]...)
 }
 
-resource "aws_cloudwatch_log_group" "this" {
-  for_each = { for name, audience in var.audiences : name => audience if !contains(keys(var.existing_log_group_names), name) }
+resource "aws_cloudwatch_log_group" "connections" {
+  for_each = local.audiences_with_own_logs
 
-  name              = "${var.log_group_prefix}/${var.name}-${each.key}"
+  name              = "${var.log_group_prefix}/${var.name_prefix}-${each.key}"
   retention_in_days = var.log_retention_days
   kms_key_id        = var.log_kms_key_arn
 }
 
 # The stream is created here, not by AWS, so the endpoint can be moved to another log group.
 # If AWS makes the stream itself, it keeps the old stream name when the group changes, and the update fails.
-resource "aws_cloudwatch_log_stream" "this" {
-  for_each = var.audiences
+resource "aws_cloudwatch_log_stream" "connections" {
+  for_each = local.audiences_with_own_logs
 
   name           = "connections"
-  log_group_name = local.log_group_names[each.key]
+  log_group_name = aws_cloudwatch_log_group.connections[each.key].name
 }
 
 # Traffic from VPN clients reaches the VPC from the endpoint's network
 # interface, so targets should allow this security group, not the client CIDR.
-resource "aws_security_group" "this" {
+resource "aws_security_group" "vpn_endpoint" {
   for_each = var.audiences
 
-  name        = "${var.name}-${each.key}-vpn"
+  name        = "${var.name_prefix}-${each.key}-vpn"
   description = "Client VPN endpoint for ${each.key}"
   vpc_id      = var.vpc_id
 
-  tags = { Name = "${var.name}-${each.key}-vpn" }
+  tags = { Name = "${var.name_prefix}-${each.key}-vpn" }
 }
 
-resource "aws_vpc_security_group_egress_rule" "this" {
+resource "aws_vpc_security_group_egress_rule" "vpn_endpoint" {
   for_each = local.egress_rules
 
-  security_group_id = aws_security_group.this[each.value.audience].id
+  security_group_id = aws_security_group.vpn_endpoint[each.value.audience].id
   cidr_ipv4         = each.value.cidr
   ip_protocol       = each.value.protocol
   from_port         = each.value.from_port
@@ -91,17 +100,19 @@ resource "aws_vpc_security_group_egress_rule" "this" {
   description       = "${each.value.protocol} ${each.value.from_port}-${each.value.to_port} to ${each.value.cidr}"
 }
 
-resource "aws_ec2_client_vpn_endpoint" "this" {
+resource "aws_ec2_client_vpn_endpoint" "audience" {
   for_each = var.audiences
 
-  description            = "${var.name}-${each.key}"
+  description            = "${var.name_prefix}-${each.key}"
   server_certificate_arn = var.server_certificate_arn
   client_cidr_block      = each.value.client_cidr
   vpc_id                 = var.vpc_id
-  security_group_ids     = [aws_security_group.this[each.key].id]
+  security_group_ids     = [aws_security_group.vpn_endpoint[each.key].id]
   split_tunnel           = each.value.split_tunnel
   session_timeout_hours  = each.value.session_timeout_hours
-  self_service_portal    = each.value.portal_saml_provider_arn == null ? "disabled" : "enabled"
+  # End the session at the limit, so the user has to sign in again.
+  disconnect_on_session_timeout = true
+  self_service_portal           = each.value.portal_saml_provider_arn == null ? "disabled" : "enabled"
 
   # The VPC resolver (VPC base address + 2) is needed for private DNS names,
   # like a private EKS endpoint, to resolve over the VPN.
@@ -115,8 +126,8 @@ resource "aws_ec2_client_vpn_endpoint" "this" {
 
   connection_log_options {
     enabled               = true
-    cloudwatch_log_group  = local.log_group_names[each.key]
-    cloudwatch_log_stream = aws_cloudwatch_log_stream.this[each.key].name
+    cloudwatch_log_group  = local.log_destinations[each.key].group
+    cloudwatch_log_stream = local.log_destinations[each.key].stream
   }
 
   client_login_banner_options {
@@ -124,20 +135,20 @@ resource "aws_ec2_client_vpn_endpoint" "this" {
     banner_text = var.banner_text
   }
 
-  tags = { Name = "${var.name}-${each.key}" }
+  tags = { Name = "${var.name_prefix}-${each.key}" }
 }
 
-resource "aws_ec2_client_vpn_network_association" "this" {
+resource "aws_ec2_client_vpn_network_association" "audience_subnet" {
   for_each = local.associations
 
-  client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.this[each.value.audience].id
+  client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.audience[each.value.audience].id
   subnet_id              = each.value.subnet
 }
 
-resource "aws_ec2_client_vpn_authorization_rule" "this" {
+resource "aws_ec2_client_vpn_authorization_rule" "audience_network" {
   for_each = local.authorizations
 
-  client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.this[each.value.audience].id
+  client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.audience[each.value.audience].id
   target_network_cidr    = each.value.cidr
 
   # Either one group is allowed, or every signed-in user. AWS takes only one
@@ -151,13 +162,13 @@ resource "aws_ec2_client_vpn_authorization_rule" "this" {
     delete = "10m"
   }
 
-  depends_on = [aws_ec2_client_vpn_network_association.this]
+  depends_on = [aws_ec2_client_vpn_network_association.audience_subnet]
 }
 
-resource "aws_ec2_client_vpn_route" "this" {
+resource "aws_ec2_client_vpn_route" "audience_network" {
   for_each = local.routes
 
-  client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.this[each.value.audience].id
+  client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.audience[each.value.audience].id
   destination_cidr_block = each.value.cidr
   target_vpc_subnet_id   = each.value.subnet
 
@@ -166,5 +177,5 @@ resource "aws_ec2_client_vpn_route" "this" {
     delete = "10m"
   }
 
-  depends_on = [aws_ec2_client_vpn_network_association.this]
+  depends_on = [aws_ec2_client_vpn_network_association.audience_subnet]
 }
