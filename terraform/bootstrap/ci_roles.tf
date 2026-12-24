@@ -82,13 +82,6 @@ data "aws_iam_policy_document" "terraform_read" {
     actions   = ["s3:GetObject"]
     resources = local.ci_state_arns
   }
-
-  # The lock is a small .tflock file next to the state.
-  statement {
-    sid       = "LockState"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = local.ci_lock_arns
-  }
 }
 
 # --- Plan role: changes nothing in the account, for pull requests and for the plan before an apply ---
@@ -137,7 +130,7 @@ resource "aws_iam_role" "plan" {
 data "aws_iam_policy_document" "plan" {
   source_policy_documents = [data.aws_iam_policy_document.terraform_read.json]
 
-  # It can save a plan but not read one back.
+  # The only thing it can write is a saved plan, and it can't read one back. Plans run without a state lock.
   statement {
     sid       = "SavePlan"
     actions   = ["s3:PutObject"]
@@ -349,6 +342,13 @@ data "aws_iam_policy_document" "apply" {
     sid       = "WriteState"
     actions   = ["s3:PutObject"]
     resources = local.ci_state_arns
+  }
+
+  # The lock is a small .tflock file next to the state.
+  statement {
+    sid       = "LockState"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = local.ci_lock_arns
   }
 }
 

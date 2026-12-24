@@ -86,7 +86,8 @@ jobs:
       - name: Terraform plan
         if: steps.platform.outputs.skip != 'true'
         run: |
-          terraform plan -input=false -no-color -var-file=params/dev/terraform.tfvars -out=tfplan
+          # No state lock: a plan changes nothing, and it must not block an apply.
+          terraform plan -input=false -lock=false -no-color -var-file=params/dev/terraform.tfvars -out=tfplan
           terraform show -no-color tfplan > plan.txt
           # Log masking does not cover the PR comment, so replace the account ID here.
           account_id="$(aws sts get-caller-identity --query Account --output text)"

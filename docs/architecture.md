@@ -75,8 +75,9 @@ The module README lists every field and its default.
 
 ### DNS
 
-Clients get the VPC resolver (VPC base address + 2, `10.0.0.2` in the lab) as their DNS server. Without it the
-tunnel connects but the private EKS API name does not resolve.
+Clients get the VPC resolver (VPC base address + 2, `10.0.0.2` in the lab) as their DNS server, so names
+in private hosted zones work. The name of a private EKS API resolves to private addresses in public DNS too, but some
+home routers and DNS filters block such answers. With the VPC resolver this does not matter.
 
 ### Security groups
 

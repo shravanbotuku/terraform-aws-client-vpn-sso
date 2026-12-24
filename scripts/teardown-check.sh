@@ -5,16 +5,14 @@
 # Usage:
 #   scripts/teardown-check.sh client-vpn-dev platform-dev
 #
-# The server certificate and SAML providers are meant to stay, so they are
-# not checked. Exits with 1 if anything is left.
+# The server certificate, SAML providers and connection logs are meant to stay,
+# so they are not checked. Exits with 1 if anything is left.
 
 set -euo pipefail
-export MSYS_NO_PATHCONV=1 # stop Git Bash rewriting "/client-vpn/..." as a path
 
 name="${1:?usage: $0 <name> <eks-cluster-name>}"
 cluster="${2:?usage: $0 <name> <eks-cluster-name>}"
 region="${AWS_REGION:-us-east-1}"
-project="${name%-*}" # client-vpn-dev -> client-vpn
 status=0
 
 check() {
@@ -37,11 +35,6 @@ count="$(aws ec2 describe-security-groups --region "$region" \
   --filters "Name=group-name,Values=${name}-*-vpn" \
   --query 'length(SecurityGroups)' --output text | tr -d '\r')"
 check "VPN security groups" "$count"
-
-count="$(aws logs describe-log-groups --region "$region" \
-  --log-group-name-prefix "/${project}/${name}-" \
-  --query 'length(logGroups)' --output text | tr -d '\r')"
-check "VPN log groups" "$count"
 
 # The cluster's security group goes away with the cluster, and the rules in it too. Any other
 # error, such as an expired login, must still stop the script.
