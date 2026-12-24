@@ -25,7 +25,7 @@ repository, not here.
 
 - The SAML app must be assigned to a user or group that includes you ("Require assignments" is on by default).
 - The app's ACS URL must be `http://127.0.0.1:35001` and the audience `urn:amazon:webservices:clientvpn`.
-- The attribute mappings `Subject` and `memberOf` must exist (see `docs/idp/identity-center.md`).
+- The attribute mappings `Subject` and `memberOf` must exist (see [identity-center.md](identity-center.md)).
 
 ## `InvalidClientVpnDuplicateRoute` on apply
 

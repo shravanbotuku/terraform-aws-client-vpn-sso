@@ -1,15 +1,14 @@
 name: terraform-plan
 
 # Shows what a pull request would change in AWS, as a comment on the pull request.
-# Read-only: nothing is applied. Plans every root the change touches (see scripts/changed-roots.sh),
-# once for every environment that is set up. An environment is set up when its repository
-# secrets AWS_PLAN_ROLE_ARN_<ENV> and TF_STATE_BUCKET_<ENV> exist (ENV = DEV).
+# Nothing is applied. The bootstrap root is not planned here: a person applies it by hand.
 on:
   pull_request:
     paths:
-      - "terraform/**"
-      - ".github/workflows/terraform-*.yml"
-      - "scripts/changed-roots.sh"
+      - "terraform/identity/**"
+      - "terraform/vpn/**"
+      - "terraform/modules/**"
+      - ".github/workflows/terraform-plan.yml"
 
 # Newer pushes to the same PR replace a plan that is still running.
 concurrency:
@@ -20,58 +19,27 @@ permissions:
   contents: read
 
 jobs:
-  detect:
+  plan:
     # Pull requests from forks and from Dependabot get no AWS token, so they are skipped.
     if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-    steps:
-      - name: Check out the code (full history, to compare with the base branch)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # One plan for every affected root in every environment that is set up.
-      - name: Build the list of plans
-        id: matrix
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # Secrets, not variables: the role ARN and bucket name contain the account ID,
-          # and Actions prints variables in its logs but masks secrets.
-          SET_UP_DEV: ${{ secrets.AWS_PLAN_ROLE_ARN_DEV != '' && secrets.TF_STATE_BUCKET_DEV != '' }}
-        run: |
-          roots="$(scripts/changed-roots.sh "${BASE_SHA}" "${HEAD_SHA}")"
-          envs='[]'
-          [ "${SET_UP_DEV}" = true ] && envs="$(jq -c '. + ["dev"]' <<<"${envs}")"
-          matrix="$(jq -cn --argjson roots "${roots}" --argjson envs "${envs}" '{include: [
-            $roots[] as $r | $envs[] as $e | {root: $r, environment: $e}]}')"
-          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
-          echo "${matrix}"
-
-  plan:
-    needs: detect
-    if: needs.detect.outputs.matrix != '{"include":[]}'
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.detect.outputs.matrix) }}
+      matrix:
+        root: [identity, vpn]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       id-token: write # lets the job ask GitHub for the token AWS checks
       pull-requests: write # lets the job post the plan as a comment
+    env:
+      ROOT: ${{ matrix.root }}
+      # Secrets, not variables: the bucket name and role ARN contain the account ID, and
+      # Actions prints variables in its logs but masks secrets.
+      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET_DEV }}
     defaults:
       run:
         working-directory: terraform/${{ matrix.root }}
-    env:
-      ENVIRONMENT: ${{ matrix.environment }}
-      ROOT: ${{ matrix.root }}
-      # Each environment's secret by name; secrets[...] would expose every secret to the job.
-      TF_STATE_BUCKET: ${{ matrix.environment == 'dev' && secrets.TF_STATE_BUCKET_DEV || '' }}
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,41 +52,45 @@ jobs:
           terraform_version: 1.14.0
           terraform_wrapper: false # plain output, so we can save it to a file
 
-      # Temporary credentials for the read-only plan role. No stored keys.
+      # Temporary credentials. No stored keys.
       - name: Log in to AWS (plan role)
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ matrix.environment == 'dev' && secrets.AWS_PLAN_ROLE_ARN_DEV || '' }}
-          aws-region: us-east-1 # keep equal to region in params/<env>
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN_DEV }}
+          aws-region: us-east-1 # keep equal to region in params/dev
           mask-aws-account-id: true # the repo is public: hide the account ID in the logs
 
       - name: Terraform init
         run: |
           terraform init -input=false \
             -backend-config="bucket=${TF_STATE_BUCKET}" \
-            -backend-config="key=${ENVIRONMENT}/${ROOT}.tfstate"
+            -backend-config="key=dev/${ROOT}.tfstate"
 
-      - name: Terraform validate
-        run: terraform validate
+      # The vpn root connects to a cluster that is deleted after each lab day. Without it there is nothing to
+      # plan against. Only "not found" skips the plan; any other error fails the job.
+      - name: Check that the platform cluster exists
+        id: platform
+        if: matrix.root == 'vpn'
+        run: |
+          cluster="$(sed -n 's/^platform_name *= *"\(.*\)".*/\1/p' params/dev/terraform.tfvars)"
+          if error="$(aws eks describe-cluster --name "${cluster}" 2>&1 >/dev/null)"; then
+            echo "Cluster ${cluster} exists."
+          elif [[ "${error}" == *ResourceNotFoundException* ]]; then
+            echo "Plan skipped: the cluster ${cluster} does not exist now. The code is still validated in ci." | tee plan.txt
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "${error}" >&2
+            exit 1
+          fi
 
       - name: Terraform plan
+        if: steps.platform.outputs.skip != 'true'
         run: |
-          terraform plan -input=false -no-color \
-            -var-file="params/${ENVIRONMENT}/terraform.tfvars" -out=tfplan
+          terraform plan -input=false -no-color -var-file=params/dev/terraform.tfvars -out=tfplan
           terraform show -no-color tfplan > plan.txt
-          # Log masking does not cover the summary or the PR comment, so replace it here.
+          # Log masking does not cover the PR comment, so replace the account ID here.
           account_id="$(aws sts get-caller-identity --query Account --output text)"
           sed -i "s/${account_id}/<account-id>/g" plan.txt
-
-      - name: Add the plan to the job summary
-        if: always()
-        run: |
-          {
-            echo "### Terraform plan (${ROOT}, ${ENVIRONMENT})"
-            echo '```text'
-            cat plan.txt 2>/dev/null || echo 'No plan was produced, see the failed step.'
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post the plan on the pull request
         if: always()
@@ -126,19 +98,17 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const { ROOT, ENVIRONMENT } = process.env;
-            let plan = 'No plan was produced. Open the run to see the failed step.';
-            try {
-              plan = fs.readFileSync(`terraform/${ROOT}/plan.txt`, 'utf8');
-            } catch (e) {
-              // keep the message above
-            }
+            const { ROOT } = process.env;
+            const file = `terraform/${ROOT}/plan.txt`;
+            let plan = fs.existsSync(file)
+              ? fs.readFileSync(file, 'utf8')
+              : 'No plan was produced. Open the run to see the failed step.';
             const max = 60000; // comments are limited to 65536 characters
             if (plan.length > max) {
-              plan = plan.slice(0, max) + '\n... cut here, the job summary has the full plan';
+              plan = plan.slice(0, max) + '\n... cut here, the run log has the full plan';
             }
-            const marker = `<!-- terraform-plan-${ROOT}-${ENVIRONMENT} -->`;
-            const body = `${marker}\n### Terraform plan: ${ROOT} (${ENVIRONMENT})\n\n\`\`\`text\n${plan}\n\`\`\``;
+            const marker = `<!-- terraform-plan-${ROOT}-dev -->`;
+            const body = `${marker}\n### Terraform plan: ${ROOT} (dev)\n\n\`\`\`text\n${plan}\n\`\`\``;
             const { owner, repo } = context.repo;
             const issue_number = context.issue.number;
             // Update our earlier comment instead of adding a new one per push.

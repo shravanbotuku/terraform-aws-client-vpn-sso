@@ -8,7 +8,7 @@ locals {
   state_bucket_name = "${local.name_prefix}-tfstate-${data.aws_caller_identity.current.account_id}"
 }
 
-# Holds the state of every other root: <env>/<root>.tfstate.
+# Holds the state of every root as <env>/<root>.tfstate, and plans that wait for approval under plans/.
 resource "aws_s3_bucket" "state" {
   bucket = local.state_bucket_name
 
@@ -79,6 +79,24 @@ resource "aws_s3_bucket_lifecycle_configuration" "state" {
 
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
+    }
+  }
+
+  # A saved plan is used once, soon after it is made. It can hold values from the state, so it is not kept.
+  rule {
+    id     = "delete-saved-plans"
+    status = "Enabled"
+
+    filter {
+      prefix = "plans/"
+    }
+
+    expiration {
+      days = 1
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 1
     }
   }
 }

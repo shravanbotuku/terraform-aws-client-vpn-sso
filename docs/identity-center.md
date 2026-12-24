@@ -75,7 +75,15 @@ SAML app per audience, because its ACS URL differs.
 2. Store its metadata at `/client-vpn/saml/platform/portal`.
 3. Add the audience to `saml_portal_audiences` and apply `identity`.
 
-## Keeping it working
+## Rotate the signing certificate
 
 The metadata contains the IdP's signing certificate. `scripts/check-expiry.sh` warns 30 days before it expires; the
-steps to rotate it are in [docs/runbooks/idp-metadata-rotation.md](../runbooks/idp-metadata-rotation.md).
+steps to replace it are below. If the IdP changes the certificate first, sign-ins fail until AWS has the new metadata.
+
+1. In the Identity Center console, open the app (for example `client-vpn-platform`). Under **IAM Identity Center
+   metadata**, add a new certificate if Identity Center asks for one, then download the new metadata file.
+2. Store it in SSM with the command from step 4 and the extra option `--overwrite`. Then delete the local file.
+3. Run the `terraform-apply` workflow for the `identity` root. Its plan shows the SAML provider updated in place.
+4. Connect once to confirm that sign-in works, then make the new certificate active in Identity Center if it is not yet.
+
+Repeat for each app (`client` and `portal`) of each audience.

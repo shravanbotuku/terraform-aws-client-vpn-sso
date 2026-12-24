@@ -12,9 +12,9 @@ repeating manual steps.
 
 ## Order
 
-1. Issue the server certificate: [docs/runbooks/server-certificate.md](../../docs/runbooks/server-certificate.md).
+1. Issue the server certificate: [docs/server-certificate.md](../../docs/server-certificate.md).
 2. Create the identity provider app for each audience and store its metadata in SSM:
-   [docs/idp/identity-center.md](../../docs/idp/identity-center.md).
+   [docs/identity-center.md](../../docs/identity-center.md).
 3. Add the audiences to `saml_audiences` (and `saml_portal_audiences`) and apply through the `terraform-apply`
    workflow, root `identity`.
 

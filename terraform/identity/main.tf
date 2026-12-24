@@ -22,7 +22,7 @@ data "aws_acm_certificate" "server" {
 }
 
 # The metadata of each SAML app is stored in SSM, not in Git.
-# See docs/idp/identity-center.md.
+# See docs/identity-center.md.
 data "aws_ssm_parameter" "saml_metadata" {
   for_each = local.saml_apps
 
