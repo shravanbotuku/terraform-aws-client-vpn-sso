@@ -4,8 +4,8 @@
 in with SAML single sign-on and MFA, and each audience gets its own endpoint. The worked example is running
 `kubectl` from a laptop against an EKS cluster whose API is private only.
 
-Status: built and tested once in a lab account on 2026-12-20. The results are in section 7. Anything not yet
-tested is marked as such.
+Status: built, tested and destroyed several times in a lab account, last on 2026-12-24 with two audiences. The outputs are in
+[test-results.md](test-results.md), which also lists what was not tested.
 
 ## 1. Goals
 
@@ -23,16 +23,18 @@ A request from a laptop to the Kubernetes API passes these checks:
 
 | # | Check | Enforced by | In the lab |
 |---|---|---|---|
-| 1 | Who you are | IdP sign-in with MFA; the SAML app is assigned only to the audience's group | IAM Identity Center, group `Operations` |
-| 2 | Where you can go | Endpoint routes and authorization rules; egress of the endpoint's security group | the VPC on 443 and 53 only |
-| 3 | What you can reach | The target's security group allows the VPN security group | cluster security group allows 443 from the VPN group |
+| 1 | Who you are | IdP sign-in with MFA; the SAML app is assigned only to the audience's group | IAM Identity Center, one app and one group per audience |
+| 2 | Where you can go | Endpoint routes and authorization rules; egress of the endpoint's security group | the VPC on 443 and 53, plus 5432 for `platform` |
+| 3 | What you can reach | The target's security group allows the VPN security group | cluster security group allows 443 from the `platform` VPN group only |
 | 4 | What you can do | Kubernetes RBAC through EKS access entries | managed in the platform repository |
 
 The VPN does not pass the user's identity to Kubernetes. `kubectl` uses AWS credentials from the same IdP, and the
 cluster maps that role to Kubernetes permissions through access entries.
 
-A client connect handler (a Lambda that can refuse a connection, for example an old client version) is planned
-and not built yet.
+Check 3 is what keeps `developers` out of the cluster. Their endpoint can still send its allowed ports to the whole VPC,
+so every target needs its own rule. A shared load balancer needs care: a rule on it opens everything behind it.
+
+![Two groups, two VPNs, and what each one reaches](images/vpn-audiences.png)
 
 ## 3. Repository layout
 
@@ -42,7 +44,7 @@ terraform/
   bootstrap/            state bucket and CI roles, applied once by hand
   identity/             SAML providers and connection log groups, kept between lab days
   vpn/                  the lab's endpoints, created and destroyed each day
-docs/                   this file, decisions, sign-in setup, server certificate, troubleshooting
+docs/                   this file, test results, decisions, sign-in setup, server certificate, troubleshooting
 scripts/                certificate, client config, expiry and teardown checks
 ```
 
@@ -108,6 +110,10 @@ By default the module creates the log group and its stream. In the lab both are 
 passed in (`existing_log_destinations`), so a destroy of the VPN leaves the logs alone. Keeping only the group is not
 enough: deleting a stream deletes its events.
 
+Two limits: events arrive late, about 17 to 30 minutes after a session ends, so the logs are a record and not an alarm. The
+username is `N/A` until a sign-in succeeds, so a refused person is found in CloudTrail and not here. The events hold
+usernames and public addresses, which is personal data.
+
 ## 5. The lab
 
 | Setting | Value |
@@ -115,10 +121,11 @@ enough: deleting a stream deletes its events.
 | Account, Region | one lab account, us-east-1 |
 | VPC | `platform-dev` (10.0.0.0/16), from the platform repository |
 | Associated subnet | `platform-dev-private-us-east-1a` |
-| Audience | `platform`: 10.100.0.0/22, split tunnel, 8-hour sessions |
-| IdP | IAM Identity Center, app `client-vpn-platform`, group `Operations` |
+| Audience `platform` | 10.100.0.0/22, app `client-vpn-platform`, group `Operations`, may reach the EKS API |
+| Audience `developers` | 10.100.4.0/22, app `client-vpn-developers`, group `vpn-developers`, no rule into the EKS API |
+| Both | IAM Identity Center, split tunnel, 8-hour sessions |
 | Server certificate | `client-vpn-dev-server`, RSA 2048, valid 397 days |
-| EKS access | one rule on the cluster security group: TCP 443 from the VPN security group |
+| EKS access | one rule on the cluster security group: TCP 443 from the `platform` VPN security group |
 
 Client CIDRs must not overlap the platform VPCs (10.0.0.0/16 to 10.2.0.0/16).
 
@@ -154,34 +161,12 @@ The certificate and `terraform/identity` stay between days.
 | Public IPv4 address | about $0.005 per hour |
 | Logs, SSM standard parameter, imported certificate, SAML provider | about $0 at lab volume |
 
-The lab costs about $0.105 an hour while the VPN exists and about $0.155 while connected. Left on for a month it
-would be about $76, so it is destroyed after use.
+Each endpoint costs about $0.105 an hour. The lab has two, so about $0.21 an hour, plus $0.05 for each connected person.
+Left on for a month it would be about $153, so it is destroyed after use.
 
-## 7. Results (measured 2026-12-20)
+## 7. Results
 
-| What | Result |
-|---|---|
-| `terraform/vpn` apply, start to finish | 8 min 24 s (9 resources) |
-| of which the endpoint | 16 s |
-| of which the subnet association | 6 min 34 s |
-| Sign-in | browser opens Identity Center, then "Authentication successful" on `127.0.0.1:35001` |
-| `kubectl get nodes` over the VPN | 2 nodes, `Ready` |
-| Private EKS API name over the VPN | resolves to private `10.x` addresses |
-| `kubectl get nodes --request-timeout=10s` without the VPN | times out after 10.2 s |
-| `terraform/identity` apply | 1 resource (the SAML provider) |
-| Connection log: sign-in handshake | one `assertion-received` attempt at 16:09:31, then a second attempt `successful` at 16:09:36 (UTC) |
-| Connection log: session | 16:09:36 to 16:12:43, 3 min 7 s, about 47 KB in and 72 KB out |
-| Connection log delivery | the log stream appeared at 16:29:58, about 17 minutes after the session ended |
-
-Not yet measured: destroy time, cost of a lab day from Cost Explorer, a connection refused by a connect handler.
-
-### Open findings
-
-- **Connection logs arrive late.** Events were delivered about 17 minutes after the session ended. Do not
-  rely on them for live monitoring. In the lab they are kept after destroy, because the log groups and streams belong to
-  `terraform/identity`.
-- **Second audience not tested.** The module supports several audiences and its tests cover it, but a second
-  endpoint has not been applied in the lab.
+The tests, their outputs and the measured times are in [test-results.md](test-results.md).
 
 ## 8. Decisions
 
@@ -190,7 +175,8 @@ The reasons behind the design, with the trade-off of each choice, are in [decisi
 ## 9. Limits
 
 - Network-level access, not per-app access.
-- No device check. A connect handler would only see what the client reports.
+- No device check. An infected laptop with a valid sign-in gets in.
+- No alerts, and the logs are in the same account, so an administrator could delete them.
 - The IdP app is created by hand in the console.
 - The server certificate and IdP metadata are renewed by hand, with 30 days of warning.
 - The lab uses one Availability Zone. For high availability, associate one subnet per zone.
